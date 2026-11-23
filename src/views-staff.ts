@@ -1,5 +1,5 @@
 import { esc, layout, money, whenHtml } from "./views.ts";
-import { adminNav } from "./views-order.ts";
+import { adminNav, themeToggleScript } from "./views-order.ts";
 import type { UserRow } from "./users.ts";
 import { CHANNEL_LABELS } from "./staff.ts";
 import type {
@@ -565,6 +565,7 @@ export function staffPerformancePage(
         .join("")}</tbody>
   </table>
   <p class="muted small">The daily figure is the ad budget divided by the length of the range — what you can spend per day at the current pace.</p>
+  ${themeToggleScript()}
 
   <h2 class="section-title mt">Staff comparison</h2>
   <p class="muted small">${METRIC_LABELS[data.metric]} — today, this week, this month and this year.</p>

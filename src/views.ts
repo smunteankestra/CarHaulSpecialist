@@ -142,10 +142,13 @@ export function layout(options: {
   const chatInternational = chatDigits.startsWith("1") ? chatDigits : `1${chatDigits}`;
   const canonicalUrl = options.canonical ? new URL(options.canonical, site.url).toString() : null;
   return `<!doctype html>
-<html lang="en">
+<html lang="en"${options.admin ? ' data-admin="1"' : ""}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+${options.admin
+  ? `<script>try{if(localStorage.getItem("chs_theme")==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}</script>`
+  : ""}
 <title>${esc(options.title)}</title>
 <meta name="description" content="${esc(options.description)}">
 ${canonicalUrl ? `<link rel="canonical" href="${esc(canonicalUrl)}">` : ""}
@@ -233,6 +236,16 @@ ${options.admin ? adminInboxUi() : ""}
       : `<nav class="nav">
       ${NAV.map((item) => `<a href="${item.href}">${esc(item.label)}</a>`).join("")}
     </nav>
+    <a class="recent-order" data-recent-order href="#" hidden title="Open your shipment page">
+      <span class="recent-order-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 17h4V5H2v12h3"/><path d="M20 17h2v-3.3a2 2 0 0 0-.6-1.4L18 9h-4v8h2"/><circle cx="7.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>
+      </span>
+      <span class="recent-order-text">
+        <span class="recent-order-label">Your order</span>
+        <strong data-recent-order-number></strong>
+      </span>
+      <span class="recent-order-cta">View →</span>
+    </a>
     <a class="btn btn-accent header-cta" href="/get-quote">Get a quote</a>`}
   </div>
 </header>
@@ -693,6 +706,48 @@ ${options.admin ? "" : `<footer class="site-footer">
     }
   });
 
+  // US ZIPs: digits only, and the number must exist before the form moves on
+  var zipCache = {};
+  function zipNote(input) {
+    return input.parentElement ? input.parentElement.querySelector("[data-zip-note]") : null;
+  }
+  function setZipState(input, state, message) {
+    var note = zipNote(input);
+    if (note) {
+      note.textContent = message || "";
+      note.className = "zip-note" + (state ? " is-" + state : "");
+    }
+    input.classList.toggle("is-invalid", state === "bad");
+    input.setCustomValidity(state === "bad" ? message || "Enter a valid US ZIP code." : "");
+  }
+  function checkZip(input) {
+    var value = input.value.replace(/\D/g, "").slice(0, 5);
+    if (input.value !== value) input.value = value;
+    if (value.length !== 5) {
+      setZipState(input, value ? "bad" : "", value ? "A US ZIP code has five digits." : "");
+      return;
+    }
+    if (zipCache[value]) {
+      var cached = zipCache[value];
+      setZipState(input, cached.ok ? "ok" : "bad", cached.ok ? (cached.city ? cached.city + ", " + cached.state : "Valid ZIP") : "Not a US ZIP code.");
+      return;
+    }
+    setZipState(input, "", "Checking…");
+    fetch("/api/zip?code=" + encodeURIComponent(value))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        zipCache[value] = data;
+        if (!data.ok) setZipState(input, "bad", "Not a US ZIP code.");
+        else if (data.verified) setZipState(input, "ok", (data.city || "") + (data.state ? ", " + data.state : ""));
+        else setZipState(input, "", "");
+      })
+      .catch(function () { setZipState(input, "", ""); });
+  }
+  document.querySelectorAll("[data-zip-check]").forEach(function (input) {
+    input.addEventListener("input", function () { input.value = input.value.replace(/\D/g, "").slice(0, 5); });
+    input.addEventListener("blur", function () { checkZip(input); });
+  });
+
   // first focus on each field
   document.addEventListener("focusin", function (event) {
     var el = event.target;
@@ -797,6 +852,32 @@ ${options.admin ? "" : `<footer class="site-footer">
   toggle.addEventListener("click", function () { if (panel.hidden) open(); else closePanel(); });
   close.addEventListener("click", closePanel);
   document.addEventListener("keydown", function (event) { if (event.key === "Escape") closePanel(); });
+})();
+</script>
+<script>
+(function () {
+  // Bring back the order this device already has, so nobody loses a booking.
+  var link = document.querySelector("[data-recent-order]");
+  if (!link) return;
+  var match = document.cookie.match(/(?:^|;\s*)chs_recent=([^;]+)/);
+  if (!match) return;
+  var value = decodeURIComponent(match[1] || "");
+  var entries = value.split(",").map(function (part) { return part.trim(); }).filter(Boolean).map(function (part) { return part.split("|"); }).filter(function (parts) { return parts.length === 2 && parts[1]; });
+  if (!entries.length) return;
+  var first = entries[0];
+  var number = link.querySelector("[data-recent-order-number]");
+  var label = link.querySelector(".recent-order-label");
+  var cta = link.querySelector(".recent-order-cta");
+  if (entries.length === 1) {
+    if (number) number.textContent = first[0];
+    link.setAttribute("href", "/track/" + encodeURIComponent(first[1]));
+  } else {
+    if (label) label.textContent = "Your orders";
+    if (number) number.textContent = entries.length + " shipments";
+    if (cta) cta.textContent = "See all →";
+    link.setAttribute("href", "/my-orders");
+  }
+  link.hidden = false;
 })();
 </script>
 <script>
@@ -2053,11 +2134,13 @@ export function quoteForm(values: QuoteFormValues = {}, error?: string): string 
     <div class="field-row">
       <label class="field">
         <span>Pickup ZIP *</span>
-        <input name="origin_zip" inputmode="numeric" maxlength="5" required value="${v("origin_zip")}" placeholder="e.g. 33101">
+        <input name="origin_zip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" required value="${v("origin_zip")}" placeholder="e.g. 33101" data-zip-check>
+        <span class="zip-note" data-zip-note role="status"></span>
       </label>
       <label class="field">
         <span>Delivery ZIP *</span>
-        <input name="dest_zip" inputmode="numeric" maxlength="5" required value="${v("dest_zip")}" placeholder="e.g. 10001">
+        <input name="dest_zip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" required value="${v("dest_zip")}" placeholder="e.g. 10001" data-zip-check>
+        <span class="zip-note" data-zip-note role="status"></span>
       </label>
     </div>
 
@@ -2453,6 +2536,8 @@ export function quotePage(options: {
         <ul class="breakdown">
           <li><span>Base rate</span><span>$${esc(result.breakdown)}</span></li>
           <li><span>Deposit to reserve</span><span>${money(result.deposit)}</span></li>
+          <li><span>Balance at delivery</span><span>${money(Math.max(0, result.total - result.deposit))}</span></li>
+          <li class="breakdown-sum"><span>Total</span><span>${money(result.total)}</span></li>
           <li><span>Due now</span><span class="is-free">$0</span></li>
         </ul>
         <form method="post" action="/quote">
@@ -2560,8 +2645,9 @@ export function quotePage(options: {
           <p class="muted small">You won't pay until dispatch confirms the carrier and pickup window.</p>
         </div>
         <dl class="summary-rows">
-          <div><dt>Total due</dt><dd><strong>${money(result.total)}</strong></dd></div>
           <div><dt>Deposit to reserve</dt><dd>${money(result.deposit)}</dd></div>
+          <div><dt>Balance at delivery</dt><dd>${money(Math.max(0, result.total - result.deposit))}</dd></div>
+          <div><dt>Total due</dt><dd><strong>${money(result.total)}</strong></dd></div>
         </dl>
       </div>
     </aside>
@@ -2872,6 +2958,23 @@ export function legalPage(kind: "terms" | "privacy"): string {
          <h2>Why</h2><p>To price and dispatch your shipment, to contact you about it, and to keep the record required for insurance and tax.</p>
          <h2>Removal</h2><p>Email <a href="mailto:${esc(site.email)}">${esc(site.email)}</a> to request a copy or deletion of your data, subject to records we must retain.</p>`
       }
+</section>`,
+  });
+}
+
+/** An old shipment link: the order was removed, or the link came from an old SMS. */
+export function staleTrackPage(): string {
+  return layout({
+    title: "Shipment link expired — Bond Auto Transport",
+    description: "This tracking link is no longer active.",
+    body: `<section class="wrap section">
+  <p class="eyebrow">Shipment</p>
+  <h1 class="page-title">This tracking link is no longer active.</h1>
+  <p class="lede narrow">The order behind it was closed or removed. If you have a shipment with us, call dispatch on ${esc(site.phone)} and we will pull it up by your name or phone number.</p>
+  <p class="mt">
+    <a class="btn btn-accent" href="/get-quote">Get a price</a>
+    <a class="btn btn-ghost" href="tel:${site.phone.replace(/\D/g, "")}">Call ${esc(site.phone)}</a>
+  </p>
 </section>`,
   });
 }

@@ -1,6 +1,6 @@
 import { esc, MONTH_NAMES, conditionTag, dateOnly, datePicker, layout, money, shortWhenHtml, site, whenHtml } from "./views.ts";
 import { US_STATES, stateCode, stateName } from "./states.ts";
-import { DEFAULT_RULES, depositFor } from "./quote.ts";
+import { depositFor } from "./quote.ts";
 import { ROLE_LABELS, type Role, type UserRow } from "./users.ts";
 import {
   CUSTOMER_STAGES,
@@ -383,7 +383,9 @@ function paymentCard(order: OrderRow): string {
   const total = order.final_quote ?? order.price;
   const broker = order.broker_fee;
   const balance = broker !== null ? Math.max(0, total - broker) : null;
-  const deposit = depositFor(total);
+  // The dispatcher's broker fee is what the customer is asked to send up front;
+  // the percentage only fills the gap before the order is priced by hand.
+  const deposit = broker !== null && broker > 0 ? Math.min(broker, total) : depositFor(total);
   const paid = order.paid_amount;
   const stateLabel =
     order.payment_state === "full" ? "Paid in full" : order.payment_state === "partial" ? "Partially paid" : "Not paid yet";
@@ -396,7 +398,7 @@ function paymentCard(order: OrderRow): string {
     <table class="table">
       <tbody>
         ${row("Total price", money(total), order.distance_miles ? `${order.distance_miles.toLocaleString()} miles` : "")}
-        ${row(`Deposit to reserve (${DEFAULT_RULES.depositPercent}%, min ${money(DEFAULT_RULES.depositMinimum)})`, money(deposit), "Invoiced once dispatch confirms the carrier")}
+        ${row("Deposit to reserve", money(deposit), broker !== null && broker > 0 ? "Matches the broker fee on this order" : "Invoiced once dispatch confirms the carrier")}
         ${broker !== null ? row("Broker fee", money(broker), "Paid to Bond Auto Transport") : ""}
         ${balance !== null ? row("Balance to the driver", money(balance), "Collected at delivery, after the inspection") : ""}
         ${order.payment_method ? row("Payment method", esc(order.payment_method)) : ""}
@@ -405,6 +407,50 @@ function paymentCard(order: OrderRow): string {
     </table>
     <p class="muted small">The balance is paid to the driver when the vehicle is delivered, after you and the driver walk around the car together.</p>
   </div>`;
+}
+
+/** Everything this device booked. No login: the tokens in the cookie are the key. */
+export function myOrdersPage(orders: OrderRow[]): string {
+  if (!orders.length) {
+    return layout({
+      title: "Your orders — Bond Auto Transport",
+      description: "No orders saved on this device.",
+      body: `<section class="wrap section">
+  <p class="eyebrow">Your orders</p>
+  <h1 class="page-title">Nothing saved on this device.</h1>
+  <p class="lede narrow">Orders show up here after you get a quote or book with us on this browser. If you used another device, call dispatch on ${esc(site.phone)}.</p>
+  <p class="mt"><a class="btn btn-accent" href="/get-quote">Get a price</a></p>
+</section>`,
+    });
+  }
+
+  const rows = orders
+    .map((order) => {
+      const total = order.final_quote ?? order.price;
+      const route = `${placeLine(order.origin_city, order.origin_state, order.origin_zip)} → ${placeLine(order.dest_city, order.dest_state, order.dest_zip)}`;
+      return `<a class="my-order" href="/track/${esc(order.token)}">
+      <div class="my-order-head">
+        <strong>${esc(order.number)}</strong>
+        ${orderStatusBadge(order)}
+      </div>
+      <p class="muted small">${esc(route)}</p>
+      <p class="my-order-price">${money(total)}</p>
+      <span class="my-order-cta">Open →</span>
+    </a>`;
+    })
+    .join("");
+
+  return layout({
+    title: "Your orders — Bond Auto Transport",
+    description: "Every shipment saved on this device.",
+    body: `<section class="wrap section">
+  <p class="eyebrow">Your orders</p>
+  <h1 class="page-title">${orders.length === 1 ? "Your shipment" : `Your ${orders.length} shipments`}</h1>
+  <p class="lede narrow">Saved on this device. Open one to see its status, carrier and payment details.</p>
+  <div class="my-orders">${rows}</div>
+  <p class="muted small mt">Used another device? Call ${esc(site.phone)} and we will find the order by your name.</p>
+</section>`,
+  });
 }
 
 export function trackPage(order: OrderRow, events: OrderEventRow[], invoices: InvoiceRow[], justBooked = false): string {
@@ -760,6 +806,30 @@ function carrierComplete(order: OrderRow): boolean {
 
 /** Labels of the required fields still empty at this step. */
 /** The admin nav, with the current page marked. Every admin page renders this. */
+/** Dark theme for the dispatch console: remembered per browser. */
+export function themeToggleScript(): string {
+  return `<script>
+(function () {
+  var button = document.querySelector("[data-theme-toggle]");
+  if (!button) return;
+  var label = button.querySelector("[data-theme-label]");
+  function paint() {
+    var dark = document.documentElement.getAttribute("data-theme") === "dark";
+    if (label) label.textContent = dark ? "Light" : "Dark";
+    button.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+  }
+  paint();
+  button.addEventListener("click", function () {
+    var dark = document.documentElement.getAttribute("data-theme") === "dark";
+    if (dark) document.documentElement.removeAttribute("data-theme");
+    else document.documentElement.setAttribute("data-theme", "dark");
+    try { localStorage.setItem("chs_theme", dark ? "light" : "dark"); } catch (e) {}
+    paint();
+  });
+})();
+</script>`;
+}
+
 export function adminNav(current: string, isAdmin: boolean): string {
   const link = (href: string, label: string) =>
     `<a href="${href}"${current === href ? ' class="active"' : ""}>${label}</a>`;
@@ -769,6 +839,10 @@ export function adminNav(current: string, isAdmin: boolean): string {
         ${link("/admin/staff", "Performance")}
         ${isAdmin ? link("/admin/users", "Staff") : ""}
         ${link("/admin/account", "Account")}
+        <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to dark theme" title="Switch theme">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+          <span data-theme-label>Dark</span>
+        </button>
       </nav>`;
 }
 
@@ -1766,6 +1840,14 @@ export function adminOrdersPage(
       <td class="muted small">${order.delivery_eta ? dueSpan(order.delivery_eta, shortWhenHtml(order.delivery_eta)) : "—"}</td>
       <td><div class="invoice-pair"><span class="invoice-pair-label">Client</span>${invoiceCell(order, "client")}<span class="invoice-pair-label">Carrier</span>${invoiceCell(order, "carrier")}</div></td>
       <td class="muted small">${shortWhenHtml(order.created_at)}</td>
+      <td class="row-actions">${
+        order.status === "cancelled"
+          ? `<form method="post" action="/admin/orders/${order.id}/delete"
+          onsubmit="return confirm('Delete ${esc(order.number)} and everything attached to it? This cannot be undone.');">
+          <button class="btn btn-danger btn-small" type="submit">Delete</button>
+        </form>`
+          : ""
+      }</td>
     </tr>`,
     )
     .join("");
@@ -1800,6 +1882,13 @@ export function adminOrdersPage(
       </a>`,
     ).join("")}
   </div>
+  ${status === "cancelled" && orders.length > 0
+        ? `<form class="bulk-cancel" method="post" action="/admin/orders/delete-cancelled"
+        onsubmit="return confirm('Delete all ${counts.cancelled ?? orders.length} cancelled orders with their photos, contracts and history? This cannot be undone.');">
+      <span class="muted small">Finished testing? Clear the whole cancelled list in one go.</span>
+      <button class="btn btn-danger btn-small" type="submit">Delete all cancelled</button>
+    </form>`
+        : ""}
   ${orders.length === 0
         ? `<p class="muted">No orders in this view.</p>`
         : `<div class="table-scroll"><table class="table rows-clickable"><thead><tr>
@@ -1811,6 +1900,7 @@ export function adminOrdersPage(
       <th>${sortLink("delivery_eta", "Delivery ETA")}</th>
       <th>${sortLink("client_invoice", "Client")} <span class="th-sep">/</span> ${sortLink("carrier_invoice", "Carrier")}</th>
       <th>${sortLink("created", "Created")}</th>
+      <th></th>
     </tr></thead><tbody>${rows}</tbody></table></div>
     <div class="list-more">
       <p class="muted small">Showing ${orders.length}${hasMore ? ` of ${total} matching` : ""}</p>
@@ -1823,6 +1913,7 @@ export function adminOrdersPage(
   ${invoiceConfirmUi()}
   ${contractFrameRefresh()}
   ${fieldSaveAsync()}
+  ${themeToggleScript()}
 </section>`,
   });
 }
@@ -1924,6 +2015,14 @@ export function adminOrderPage(
       ${nextStatusButton(order)}
     </form>
 
+    ${order.status === "cancelled"
+      ? `    <form class="card quote-form card-danger" method="post" action="/admin/orders/${order.id}/delete"
+        onsubmit="return confirm('Delete ${esc(order.number)} for good? Photos, contracts and history go with it. This cannot be undone.');">
+      <h3>Delete order</h3>
+      <p class="muted small">This order is cancelled, so it can be removed. Everything attached to it — photos, contracts, history — is deleted too, and the number is never reused.</p>
+      <button class="btn btn-danger btn-block" type="submit">Delete ${esc(order.number)}</button>
+    </form>`
+      : ""}
     ${order.status === "confirmed" ? `    <form class="card quote-form" method="post" action="/admin/orders/${order.id}/carrier">
       <h3>Assign carrier</h3>
       <label class="field"><span>Company</span><input name="carrier_name" required value="${esc(order.carrier_name ?? "")}"></label>
@@ -1972,6 +2071,7 @@ export function adminOrderPage(
   ${invoiceConfirmUi()}
   ${contractFrameRefresh()}
   ${fieldSaveAsync()}
+  ${themeToggleScript()}
 </section>`,
   });
 }

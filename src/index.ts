@@ -23,7 +23,7 @@ import {
   type OrderContractRow,
   type OrderUnitRow,
 } from "./orders.ts";
-import { conditionLabel, lookupZip, parseCondition, priceQuote, roadMiles, type TransportType } from "./quote.ts";
+import { conditionLabel, lookupZip, parseCondition, priceQuote, roadMiles, verifyZip, type TransportType } from "./quote.ts";
 import { stateCode, stateName } from "./states.ts";
 import { BLOG_POSTS, findBlogPost } from "./blog.ts";
 import { LEGACY_PAGES } from "./content.ts";
@@ -59,6 +59,7 @@ import {
   orderModalCard,
   bookPage,
   invoicePage,
+  myOrdersPage,
   trackPage,
   type BookValues,
   type ExtraUnit,
@@ -89,6 +90,7 @@ import {
   quotePage,
   servicePage,
   site,
+  staleTrackPage,
   when,
   type LeadPhotoRow,
   type LeadRow,
@@ -377,6 +379,17 @@ app.post("/get-quote", async (c) => {
   if (!ZIP_PATTERN.test(values.origin_zip ?? "")) return invalid("Pickup ZIP must be five digits.");
   if (!ZIP_PATTERN.test(values.dest_zip ?? "")) return invalid("Delivery ZIP must be five digits.");
 
+  const [originCheck, destCheck] = await Promise.all([
+    verifyZip(values.origin_zip ?? ""),
+    verifyZip(values.dest_zip ?? ""),
+  ]);
+  if (originCheck.status === "unknown") {
+    return invalid(`${values.origin_zip} is not a US ZIP code. Check the pickup address.`);
+  }
+  if (destCheck.status === "unknown") {
+    return invalid(`${values.dest_zip} is not a US ZIP code. Check the delivery address.`);
+  }
+
   const photos = form
     .getAll("photo")
     .filter((entry): entry is File => entry instanceof File && entry.size > 0);
@@ -608,7 +621,7 @@ app.post("/get-quote", async (c) => {
     `🧾 New quote\n${values.name} · ${values.phone}\n${origin.city}, ${stateName(origin.state)} → ${destination.city}, ${stateName(destination.state)}\n${distance.toLocaleString()} mi · ${transport} · $${breakdown.total.toLocaleString()}\n${new URL(c.req.url).origin}/admin/orders#order-${quoteOrder.id}`,
   );
 
-  return c.html(
+  const quoted = c.html(
     quotePage({
       values,
       leadId: leadId ?? undefined,
@@ -627,6 +640,12 @@ app.post("/get-quote", async (c) => {
       },
     }),
   );
+  // A quote is an order already: keep it on the device so it can be reopened.
+  quoted.headers.append(
+    "set-cookie",
+    `${RECENT_COOKIE}=${recentCookieValue(c, quoteOrder)}; Path=/; Max-Age=${60 * 60 * 24 * 90}; SameSite=Lax`,
+  );
+  return quoted;
 });
 
 function bookValuesFrom(body: FormData | Record<string, unknown>): BookValues {
@@ -1045,13 +1064,150 @@ app.post("/book/submit", async (c) => {
     `${quotedOrder ? "✅ Order confirmed" : "📦 New order"}\n${order.number} · ${order.customer_name}\n${order.origin_zip} → ${order.dest_zip}\n$${order.price.toLocaleString()}\n${new URL(c.req.url).origin}/admin/orders#order-${order.id}`,
   );
 
-  return c.redirect(`/track/${order.token}?new=1`, 303);
+  // Remember the order on the customer's device so the header can offer it back.
+  const recent = c.redirect(`/track/${order.token}?new=1`, 303);
+  recent.headers.append(
+    "set-cookie",
+    `${RECENT_COOKIE}=${recentCookieValue(c, order)}; Path=/; Max-Age=${60 * 60 * 24 * 90}; SameSite=Lax`,
+  );
+  return recent;
+});
+
+/** Up to five remembered orders, newest first, so a repeat customer keeps them all. */
+const RECENT_COOKIE = "chs_recent";
+const RECENT_LIMIT = 5;
+
+function recentEntries(value: string | undefined): { number: string; token: string }[] {
+  if (!value) return [];
+  return value
+    .split(",")
+    .map((part) => part.trim())
+    .map((part) => part.split("|"))
+    .filter((parts) => parts.length === 2 && parts[0] && parts[1])
+    .map(([number, token]) => ({ number: number!, token: token! }));
+}
+
+function recentCookieValue(c: { req: { header: (name: string) => string | undefined } }, order: { number: string; token: string }): string {
+  const existing = recentEntries(parseCookieHeader(c.req.header("cookie"))[RECENT_COOKIE]);
+  const next = [{ number: order.number, token: order.token }, ...existing.filter((entry) => entry.token !== order.token)].slice(0, RECENT_LIMIT);
+  return encodeURIComponent(next.map((entry) => `${entry.number}|${entry.token}`).join(","));
+}
+
+/** Minimal cookie header parser; Hono's helper needs a full Context. */
+function parseCookieHeader(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index < 0) continue;
+    const name = part.slice(0, index).trim();
+    const raw = part.slice(index + 1).trim();
+    try {
+      out[name] = decodeURIComponent(raw);
+    } catch {
+      out[name] = raw;
+    }
+  }
+  return out;
+}
+
+/** Deleting is only allowed once an order is cancelled — nothing live disappears by accident. */
+app.post("/admin/orders/:id/delete", async (c) => {
+  const user = await sessionUser(c);
+  if (!user) return c.redirect("/admin/login", 303);
+
+  const id = Number(c.req.param("id"));
+  const order = await c.env.DB.prepare("SELECT id, number, status, token FROM orders WHERE id = ?").bind(id).first<OrderRow>();
+  if (!order) return c.html(notFoundPage(), 404);
+
+  if (order.status !== "cancelled") {
+    const message = "Only a cancelled order can be deleted. Cancel it first.";
+    return c.redirect(`/admin/orders?error=${encodeURIComponent(message)}&error_order=${id}#order-${id}`, 303);
+  }
+
+  const [{ results: photos }, { results: contracts }] = await Promise.all([
+    c.env.DB.prepare("SELECT photo_key FROM order_photos WHERE order_id = ?").bind(id).all<{ photo_key: string }>(),
+    c.env.DB.prepare("SELECT storage_key FROM order_contracts WHERE order_id = ?").bind(id).all<{ storage_key: string }>(),
+  ]);
+  for (const row of [...photos, ...contracts]) {
+    const key = "photo_key" in row ? row.photo_key : row.storage_key;
+    if (key) await deleteObject(c.env, key).catch(() => undefined);
+  }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM order_photos WHERE order_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM order_contracts WHERE order_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM order_units WHERE order_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM order_events WHERE order_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM invoices WHERE order_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM orders WHERE id = ?").bind(id),
+  ]);
+
+  notify(c, `🗑 Order ${order.number} deleted\nby ${user.email}`);
+  return c.redirect("/admin/orders?status=cancelled", 303);
+});
+
+/** After testing, one click clears every cancelled order and its files. */
+app.post("/admin/orders/delete-cancelled", async (c) => {
+  const user = await sessionUser(c);
+  if (!user) return c.redirect("/admin/login", 303);
+
+  const { results: doomed } = await c.env.DB.prepare("SELECT id, number FROM orders WHERE status = 'cancelled'").all<{ id: number; number: string }>();
+  if (!doomed.length) return c.redirect("/admin/orders?status=cancelled", 303);
+
+  const ids = doomed.map((row) => row.id);
+  const placeholders = ids.map(() => "?").join(", ");
+  const [{ results: photos }, { results: contracts }] = await Promise.all([
+    c.env.DB.prepare(`SELECT photo_key FROM order_photos WHERE order_id IN (${placeholders})`).bind(...ids).all<{ photo_key: string }>(),
+    c.env.DB.prepare(`SELECT storage_key FROM order_contracts WHERE order_id IN (${placeholders})`).bind(...ids).all<{ storage_key: string }>(),
+  ]);
+  for (const row of [...photos, ...contracts]) {
+    const key = "photo_key" in row ? row.photo_key : row.storage_key;
+    if (key) await deleteObject(c.env, key).catch(() => undefined);
+  }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(`DELETE FROM order_photos WHERE order_id IN (${placeholders})`).bind(...ids),
+    c.env.DB.prepare(`DELETE FROM order_contracts WHERE order_id IN (${placeholders})`).bind(...ids),
+    c.env.DB.prepare(`DELETE FROM order_units WHERE order_id IN (${placeholders})`).bind(...ids),
+    c.env.DB.prepare(`DELETE FROM order_events WHERE order_id IN (${placeholders})`).bind(...ids),
+    c.env.DB.prepare(`DELETE FROM invoices WHERE order_id IN (${placeholders})`).bind(...ids),
+    c.env.DB.prepare("DELETE FROM orders WHERE status = 'cancelled'"),
+  ]);
+
+  notify(c, `🗑 ${doomed.length} cancelled orders deleted\nby ${user.email}`);
+  return c.redirect("/admin/orders?status=cancelled", 303);
+});
+
+/** Everything this device booked, so a repeat customer can pick the right one. */
+app.get("/my-orders", async (c) => {
+  const entries = recentEntries(parseCookieHeader(c.req.header("cookie"))[RECENT_COOKIE]);
+  if (!entries.length) return c.html(myOrdersPage([]));
+
+  const placeholders = entries.map(() => "?").join(", ");
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, number, status, token, customer_name, origin_city, origin_state, origin_zip,
+            dest_city, dest_state, dest_zip, price, final_quote, broker_fee, created_at, delivery_eta, pickup_eta
+       FROM orders WHERE token IN (${placeholders})`,
+  )
+    .bind(...entries.map((entry) => entry.token))
+    .all<OrderRow>();
+
+  const byToken = new Map(results.map((row) => [row.token, row]));
+  const ordered = entries.map((entry) => byToken.get(entry.token)).filter((row): row is OrderRow => Boolean(row));
+  return c.html(myOrdersPage(ordered));
 });
 
 app.get("/track/:token", async (c) => {
   const token = c.req.param("token");
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE token = ?").bind(token).first<OrderRow>();
-  if (!order) return c.html(notFoundPage(), 404);
+  if (!order) {
+    // Old links happen — a cleared order, a forwarded SMS. Explain it and drop the
+    // remembered order so the header stops offering a dead link.
+    const page = c.html(staleTrackPage(), 404);
+    page.headers.append("set-cookie", `${RECENT_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
+    return page;
+  }
 
   const [{ results: events }, { results: invoices }] = await Promise.all([
     c.env.DB.prepare("SELECT * FROM order_events WHERE order_id = ? ORDER BY id").bind(order.id).all<OrderEventRow>(),
@@ -1173,6 +1329,16 @@ async function loadVehicleMakes(vehicleType: "car" | "motorcycle"): Promise<Vehi
     return bundledMakes(vehicleType);
   }
 }
+
+/** Lets the quote form tell a real ZIP from a typo before the customer submits. */
+app.get("/api/zip", async (c) => {
+  const code = String(c.req.query("code") ?? "").trim();
+  if (!/^\d{5}$/.test(code)) return c.json({ ok: false, reason: "format" });
+  const result = await verifyZip(code);
+  if (result.status === "unknown") return c.json({ ok: false, reason: "unknown" });
+  if (result.status === "unavailable") return c.json({ ok: true, verified: false });
+  return c.json({ ok: true, verified: true, city: result.place?.city, state: result.place?.state });
+});
 
 app.get("/api/vehicles/makes", async (c) => {
   const requested = String(c.req.query("type") ?? "car").trim();

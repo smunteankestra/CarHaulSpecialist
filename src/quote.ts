@@ -116,6 +116,39 @@ interface ZippopotamPlace {
 }
 
 /** Look up a US ZIP through zippopotam.us; returns null when unknown or unreachable. */
+/**
+ * Three answers, not two: a ZIP can be missing from the database, or the
+ * database can be unreachable. Only the first one should block a customer.
+ */
+export async function verifyZip(zip: string): Promise<{ status: "ok" | "unknown" | "unavailable"; place: Place | null }> {
+  const cleaned = zip.trim().slice(0, 5);
+  if (!/^\d{5}$/.test(cleaned)) return { status: "unknown", place: null };
+
+  try {
+    const response = await fetch(`https://api.zippopotam.us/us/${cleaned}`, {
+      signal: AbortSignal.timeout(3000),
+      headers: { accept: "application/json" },
+    });
+    if (response.status === 404) return { status: "unknown", place: null };
+    if (!response.ok) return { status: "unavailable", place: null };
+    const payload = (await response.json()) as { places?: ZippopotamPlace[] };
+    const place = payload.places?.[0];
+    if (!place) return { status: "unknown", place: null };
+    return {
+      status: "ok",
+      place: {
+        zip: cleaned,
+        city: place["place name"],
+        state: place["state abbreviation"],
+        lat: Number(place.latitude),
+        lng: Number(place.longitude),
+      },
+    };
+  } catch {
+    return { status: "unavailable", place: null };
+  }
+}
+
 export async function lookupZip(zip: string): Promise<Place | null> {
   const cleaned = zip.trim().slice(0, 5);
   if (!/^\d{5}$/.test(cleaned)) return null;
