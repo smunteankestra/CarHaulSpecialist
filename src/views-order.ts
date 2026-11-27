@@ -1,4 +1,4 @@
-import { esc, MONTH_NAMES, conditionTag, dateOnly, datePicker, layout, money, shortWhenHtml, site, whenHtml } from "./views.ts";
+import { bookingConversionScript, esc, MONTH_NAMES, conditionTag, dateOnly, datePicker, layout, money, shortWhenHtml, site, whenHtml } from "./views.ts";
 import { US_STATES, stateCode, stateName } from "./states.ts";
 import { depositFor } from "./quote.ts";
 import { ROLE_LABELS, type Role, type UserRow } from "./users.ts";
@@ -148,26 +148,26 @@ export function bookPage(values: BookValues, price: number | null, error?: strin
         <input type="hidden" name="transport_type" value="${esc(values.transport_type ?? "open")}">
         <input type="hidden" name="condition" value="${esc(values.condition ?? "running")}">
         ${extras
-          .map((unit, index) => {
-            const n = index + 2;
-            return `<input type="hidden" name="vehicle_year_${n}" value="${esc(unit.year)}"><input type="hidden" name="vehicle_make_${n}" value="${esc(unit.make)}"><input type="hidden" name="vehicle_model_${n}" value="${esc(unit.model)}"><input type="hidden" name="vin_${n}" value="${esc(unit.vin ?? "")}"><input type="hidden" name="condition_${n}" value="${esc(unit.condition)}">`;
-          })
-          .join("")}
+        .map((unit, index) => {
+          const n = index + 2;
+          return `<input type="hidden" name="vehicle_year_${n}" value="${esc(unit.year)}"><input type="hidden" name="vehicle_make_${n}" value="${esc(unit.make)}"><input type="hidden" name="vehicle_model_${n}" value="${esc(unit.model)}"><input type="hidden" name="vin_${n}" value="${esc(unit.vin ?? "")}"><input type="hidden" name="condition_${n}" value="${esc(unit.condition)}">`;
+        })
+        .join("")}
       </div>
 
       <section class="quote-step is-active" data-step="1">
       <h3 class="form-section">Pickup</h3>
       ${fold(
-        `${esc(values.origin_city ?? "")}${values.origin_state ? `, ${esc(values.origin_state)}` : ""} ${esc(values.origin_zip ?? "")}`,
-        `<div class="field-row">
+          `${esc(values.origin_city ?? "")}${values.origin_state ? `, ${esc(values.origin_state)}` : ""} ${esc(values.origin_zip ?? "")}`,
+          `<div class="field-row">
         <label class="field"><span>Street address *</span><input name="origin_street" required value="${v("origin_street")}" autocomplete="street-address"></label>
         <label class="field"><span>City *</span><input name="origin_city" required value="${v("origin_city")}"></label>
         <label class="field"><span>State *</span><select name="origin_state" required>${stateOptions(values.origin_state)}</select></label>
         <label class="field"><span>ZIP *</span><input name="origin_zip" inputmode="numeric" maxlength="5" required value="${v("origin_zip")}"></label>
       </div>`,
-        pickupFolded,
-        "pickup address",
-      )}
+          pickupFolded,
+          "pickup address",
+        )}
       <div class="field-row">
         <label class="field"><span>Contact name *</span><input name="origin_contact" required value="${v("origin_contact")}"></label>
         <label class="field"><span>Contact phone *</span><input name="origin_phone" required value="${v("origin_phone")}"></label>
@@ -181,16 +181,16 @@ export function bookPage(values: BookValues, price: number | null, error?: strin
       <section class="quote-step" data-step="2" hidden>
       <h3 class="form-section">Delivery</h3>
       ${fold(
-        `${esc(values.dest_city ?? "")}${values.dest_state ? `, ${esc(values.dest_state)}` : ""} ${esc(values.dest_zip ?? "")}`,
-        `<div class="field-row">
+          `${esc(values.dest_city ?? "")}${values.dest_state ? `, ${esc(values.dest_state)}` : ""} ${esc(values.dest_zip ?? "")}`,
+          `<div class="field-row">
         <label class="field"><span>Street address *</span><input name="dest_street" required value="${v("dest_street")}"></label>
         <label class="field"><span>City *</span><input name="dest_city" required value="${v("dest_city")}"></label>
         <label class="field"><span>State *</span><select name="dest_state" required>${stateOptions(values.dest_state)}</select></label>
         <label class="field"><span>ZIP *</span><input name="dest_zip" inputmode="numeric" maxlength="5" required value="${v("dest_zip")}"></label>
       </div>`,
-        deliveryFolded,
-        "delivery address",
-      )}
+          deliveryFolded,
+          "delivery address",
+        )}
       <div class="field-row">
         <label class="field"><span>Contact name *</span><input name="dest_contact" required value="${v("dest_contact")}"></label>
         <label class="field"><span>Contact phone *</span><input name="dest_phone" required value="${v("dest_phone")}"></label>
@@ -453,7 +453,14 @@ export function myOrdersPage(orders: OrderRow[]): string {
   });
 }
 
-export function trackPage(order: OrderRow, events: OrderEventRow[], invoices: InvoiceRow[], justBooked = false): string {
+export function trackPage(
+  order: OrderRow,
+  events: OrderEventRow[],
+  invoices: InvoiceRow[],
+  justBooked = false,
+  /** True only on the first view right after the server accepted the booking. */
+  reportBooking = false,
+): string {
   const done = new Set(events.map((event) => event.kind));
   const current = ORDER_STATUSES.indexOf(order.status as OrderStatus);
   const reached = CUSTOMER_STAGES.filter(
@@ -501,13 +508,14 @@ export function trackPage(order: OrderRow, events: OrderEventRow[], invoices: In
     title: `${order.number} — Bond Auto Transport`,
     description: `Status of shipment ${order.number}.`,
     body: `
+${reportBooking ? bookingConversionScript(order) : ""}
 <section class="wrap section">
   ${showCallBanner
-      ? `<div class="call-banner">
+        ? `<div class="call-banner">
     <strong>We will call you shortly.</strong>
     <span>Expect a call from dispatch — we confirm the carrier and the pickup window before anything is charged.</span>
   </div>`
-      : ""}
+        : ""}
   <p class="eyebrow">Shipment</p>
   <h1 class="page-title">${esc(order.number)} ${orderStatusBadge(order)}</h1>
   <p class="muted">${esc(placeLine(order.origin_city, order.origin_state, order.origin_zip))} → ${esc(placeLine(order.dest_city, order.dest_state, order.dest_zip))}</p>
@@ -622,9 +630,8 @@ export function orderFieldsTable(order: OrderRow, anchor: string, hideVehicleRow
   const requiredValue = (group: string, filled: boolean, html: string) =>
     requiredGroups.has(group) && !filled ? '<span class="due-red">Required</span>' : value(html);
   const plain = (label: string, html: string) => `<tr><th>${esc(label)}</th><td>${value(html)}</td></tr>`;
-  const editable = (label: string, group: string, html: string, editor: string, filled = true) => `<tr${
-    requiredGroups.has(group) && !filled ? ' class="row-required"' : ""
-  }><th>${esc(label)}</th><td>
+  const editable = (label: string, group: string, html: string, editor: string, filled = true) => `<tr${requiredGroups.has(group) && !filled ? ' class="row-required"' : ""
+    }><th>${esc(label)}</th><td>
       <input type="checkbox" id="edit-${order.id}-${group}" class="row-edit-toggle">
       <div class="field-view">
         <div class="field-value">${requiredValue(group, filled, html)}</div>
@@ -714,32 +721,31 @@ export function orderFieldsTable(order: OrderRow, anchor: string, hideVehicleRow
       ${editable("Delivery ETA", "delivery_eta", dueSpan(order.delivery_eta, order.delivery_eta ? `${whenHtml(order.delivery_eta)}${countdownTag(order.delivery_eta)}` : ""), dateTime("delivery_eta", "Date & time", order.delivery_eta), Boolean(order.delivery_eta))}
       ${editable("Delivered at", "delivered_at", order.delivered_at ? whenHtml(order.delivered_at) : "", dateTime("delivered_at", "Date & time", order.delivered_at), Boolean(order.delivered_at))}
       ${editable(
-        "Payment status",
-        "payment_state",
-        paymentStateBadge(order.payment_state, order.paid_amount),
-        `<select name="payment_state">${PAYMENT_STATES.map(([value, label]) => `<option value="${value}"${(order.payment_state || "unpaid") === value ? " selected" : ""}>${label}</option>`).join("")}</select>`,
-      )}
+    "Payment status",
+    "payment_state",
+    paymentStateBadge(order.payment_state, order.paid_amount),
+    `<select name="payment_state">${PAYMENT_STATES.map(([value, label]) => `<option value="${value}"${(order.payment_state || "unpaid") === value ? " selected" : ""}>${label}</option>`).join("")}</select>`,
+  )}
       ${editable(
-        "Pickup date",
-        "ready_date",
-        order.ready_asap
-          ? '<span class="due-red">As soon as possible</span>'
-          : dueSpan(order.ready_date, esc(dateOnly(order.ready_date))),
-        `<input type="date" name="ready_date" value="${esc(order.ready_date ?? "")}">`,
-      )}
+    "Pickup date",
+    "ready_date",
+    order.ready_asap
+      ? '<span class="due-red">As soon as possible</span>'
+      : dueSpan(order.ready_date, esc(dateOnly(order.ready_date))),
+    `<input type="date" name="ready_date" value="${esc(order.ready_date ?? "")}">`,
+  )}
       ${editable("Distance", "distance_miles", order.distance_miles ? `${order.distance_miles.toLocaleString()} miles` : "", `<input type="number" min="0" name="distance_miles" value="${order.distance_miles ?? ""}" placeholder="Miles">`)}
       ${plain(
-        "Price = final quote",
-        priceMark(
-          order.broker_fee !== null && order.carrier_fee !== null
-            ? `<strong>${money((order.broker_fee ?? 0) + (order.carrier_fee ?? 0))}</strong> <span class="muted small">broker + carrier, set automatically</span>${
-                order.original_price !== null && order.original_price > (order.broker_fee ?? 0) + (order.carrier_fee ?? 0)
-                  ? ` <span class="due-red">=&gt; Discounted ${money(order.original_price - ((order.broker_fee ?? 0) + (order.carrier_fee ?? 0)))}</span>`
-                  : ""
-              }`
-            : `<strong>${money(order.price)}</strong> <span class="muted small">from the calculator — becomes broker + carrier once both fees are set</span>`,
-        ),
-      )}
+    "Price = final quote",
+    priceMark(
+      order.broker_fee !== null && order.carrier_fee !== null
+        ? `<strong>${money((order.broker_fee ?? 0) + (order.carrier_fee ?? 0))}</strong> <span class="muted small">broker + carrier, set automatically</span>${order.original_price !== null && order.original_price > (order.broker_fee ?? 0) + (order.carrier_fee ?? 0)
+          ? ` <span class="due-red">=&gt; Discounted ${money(order.original_price - ((order.broker_fee ?? 0) + (order.carrier_fee ?? 0)))}</span>`
+          : ""
+        }`
+        : `<strong>${money(order.price)}</strong> <span class="muted small">from the calculator — becomes broker + carrier once both fees are set</span>`,
+    ),
+  )}
       ${editable("Broker fee", "broker_fee", priceMark(order.broker_fee !== null ? money(order.broker_fee) : ""), `<input type="number" min="0" step="1" name="broker_fee" value="${order.broker_fee ?? ""}" placeholder="0">`, order.broker_fee !== null)}
       ${editable("Carrier fee", "carrier_fee", priceMark(order.carrier_fee !== null ? money(order.carrier_fee) : ""), `<input type="number" min="0" step="1" name="carrier_fee" value="${order.carrier_fee ?? ""}" placeholder="0">`, order.carrier_fee !== null)}
       ${editable("Paid amount", "paid_amount", order.paid_amount !== null ? `<strong>${money(order.paid_amount)}</strong>` : "", `<input type="number" min="0" name="paid_amount" value="${order.paid_amount ?? ""}" placeholder="0">`)}
@@ -833,17 +839,11 @@ export function themeToggleScript(): string {
 export function adminNav(current: string, isAdmin: boolean): string {
   const link = (href: string, label: string) =>
     `<a href="${href}"${current === href ? ' class="active"' : ""}>${label}</a>`;
-  return `<nav class="admin-nav">
-        ${link("/admin/orders", "Orders")}
+  return `${link("/admin/orders", "Orders")}
         ${link("/admin/calendar", "Schedule")}
         ${link("/admin/staff", "Performance")}
         ${isAdmin ? link("/admin/users", "Staff") : ""}
-        ${link("/admin/account", "Account")}
-        <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to dark theme" title="Switch theme">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
-          <span data-theme-label>Dark</span>
-        </button>
-      </nav>`;
+        ${link("/admin/account", "Account")}`;
 }
 
 function missingRequired(order: OrderRow, target?: OrderStatus): string[] {
@@ -939,11 +939,10 @@ export function invoiceAction(order: OrderRow, events: OrderEventRow[], kind: "c
         </div>
         <span class="muted small">${to ? esc(to) : "Add an email on this order first"}</span>
         <label class="field invoice-amount"><span>Amount (USD)</span><input name="amount" type="number" min="0" step="1" value="${amount}" readonly aria-readonly="true" tabindex="-1"></label>
-        <span class="muted small">${
-          feeMissing
-            ? `Set the ${feeLabel} on this order — the invoice uses it automatically.`
-            : `Amount comes from the ${feeLabel.toLowerCase()} on the order. To change it, edit the order — not this field.`
-        }</span>
+        <span class="muted small">${feeMissing
+      ? `Set the ${feeLabel} on this order — the invoice uses it automatically.`
+      : `Amount comes from the ${feeLabel.toLowerCase()} on the order. To change it, edit the order — not this field.`
+    }</span>
         <label class="field invoice-amount"><span>Payment method *</span><select name="method" required>
           <option value="">Select method</option>
           ${PAYMENT_METHODS.map((method) => `<option value="${method}"${savedMethod === method ? " selected" : ""}>${method}</option>`).join("")}
@@ -951,8 +950,8 @@ export function invoiceAction(order: OrderRow, events: OrderEventRow[], kind: "c
         <div class="invoice-send-row">${preview}${button}</div>
       </form>
       ${paid
-        ? ""
-        : `<form method="post" action="/admin/orders/${order.id}/invoice/${kind}/paid" class="invoice-paid">
+      ? ""
+      : `<form method="post" action="/admin/orders/${order.id}/invoice/${kind}/paid" class="invoice-paid">
         <button class="btn btn-ghost btn-small" type="submit">Mark ${kind} invoice paid</button>
       </form>`}
     </div>`;
@@ -1630,6 +1629,62 @@ function contractFrameRefresh(): string {
 </script>`;
 }
 
+/** A plain yes/no before an order is removed for good. */
+function deleteConfirmUi(): string {
+  return `<div class="confirm-backdrop" id="deleteConfirm" hidden>
+  <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="deleteConfirmTitle">
+    <h3 id="deleteConfirmTitle">Delete this order?</h3>
+    <p class="muted" id="deleteConfirmText"></p>
+    <p class="muted small">Photos, contracts and the whole history go with it. The order number is never reused. This cannot be undone.</p>
+    <div class="confirm-actions">
+      <button type="button" class="btn btn-ghost" data-delete-cancel>No, keep it</button>
+      <button type="button" class="btn btn-danger" data-delete-yes>Yes, delete it</button>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var backdrop = document.getElementById("deleteConfirm");
+  if (!backdrop) return;
+  var text = document.getElementById("deleteConfirmText");
+  var pendingForm = null;
+
+  document.addEventListener("click", function (event) {
+    var trigger = event.target.closest ? event.target.closest("[data-delete-order]") : null;
+    if (!trigger) return;
+    event.preventDefault();
+    pendingForm = trigger.closest("form");
+    if (text) text.textContent = "Order " + (trigger.getAttribute("data-order-number") || "") + " will be removed permanently.";
+    backdrop.hidden = false;
+    var confirmButton = backdrop.querySelector("[data-delete-yes]");
+    if (confirmButton) confirmButton.focus();
+  });
+
+  backdrop.addEventListener("click", function (event) {
+    if (event.target === backdrop) { backdrop.hidden = true; pendingForm = null; }
+  });
+
+  var cancel = backdrop.querySelector("[data-delete-cancel]");
+  if (cancel) cancel.addEventListener("click", function () {
+    backdrop.hidden = true;
+    pendingForm = null;
+  });
+
+  var confirmButton = backdrop.querySelector("[data-delete-yes]");
+  if (confirmButton) confirmButton.addEventListener("click", function () {
+    if (!pendingForm) return;
+    confirmButton.disabled = true;
+    confirmButton.textContent = "Deleting…";
+    pendingForm.submit();
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && !backdrop.hidden) { backdrop.hidden = true; pendingForm = null; }
+  });
+})();
+</script>`;
+}
+
 function statusConfirmUi(): string {
   return `
 <div class="confirm-backdrop" id="statusConfirm" hidden>
@@ -1795,7 +1850,8 @@ export function adminOrdersPage(
     return `/admin/orders${qs ? `?${qs}` : ""}`;
   };
 
-  const total = status === "all" ? Object.values(counts).reduce((sum, n) => sum + n, 0) : (counts[status] ?? 0);
+  const allOrders = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  const total = status === "all" ? allOrders : (counts[status] ?? 0);
 
   const moreHref = () => {
     const params = new URLSearchParams();
@@ -1840,14 +1896,12 @@ export function adminOrdersPage(
       <td class="muted small">${order.delivery_eta ? dueSpan(order.delivery_eta, shortWhenHtml(order.delivery_eta)) : "—"}</td>
       <td><div class="invoice-pair"><span class="invoice-pair-label">Client</span>${invoiceCell(order, "client")}<span class="invoice-pair-label">Carrier</span>${invoiceCell(order, "carrier")}</div></td>
       <td class="muted small">${shortWhenHtml(order.created_at)}</td>
-      <td class="row-actions">${
-        order.status === "cancelled"
-          ? `<form method="post" action="/admin/orders/${order.id}/delete"
-          onsubmit="return confirm('Delete ${esc(order.number)} and everything attached to it? This cannot be undone.');">
-          <button class="btn btn-danger btn-small" type="submit">Delete</button>
+      <td class="row-actions">${order.status === "cancelled"
+          ? `<form method="post" action="/admin/orders/${order.id}/delete">
+          <button class="btn btn-danger btn-small" type="button" data-delete-order data-order-number="${esc(order.number)}">Delete</button>
         </form>`
           : ""
-      }</td>
+        }</td>
     </tr>`,
     )
     .join("");
@@ -1874,7 +1928,7 @@ export function adminOrdersPage(
   </form>
   <div class="filter-row filter-row-orders">
     <a href="${filterHref("all")}" class="chip chip-status-all${status === "all" ? " active" : ""}">
-      <span>All</span><span class="chip-count">${Object.values(counts).reduce((sum, n) => sum + n, 0)}</span>
+      <span>All</span><span class="chip-count">${allOrders}</span>
     </a>
     ${ORDER_STATUSES.map(
       (value) => `<a href="${filterHref(value)}" class="chip chip-status-${value}${status === value ? " active" : ""}">
@@ -1882,13 +1936,6 @@ export function adminOrdersPage(
       </a>`,
     ).join("")}
   </div>
-  ${status === "cancelled" && orders.length > 0
-        ? `<form class="bulk-cancel" method="post" action="/admin/orders/delete-cancelled"
-        onsubmit="return confirm('Delete all ${counts.cancelled ?? orders.length} cancelled orders with their photos, contracts and history? This cannot be undone.');">
-      <span class="muted small">Finished testing? Clear the whole cancelled list in one go.</span>
-      <button class="btn btn-danger btn-small" type="submit">Delete all cancelled</button>
-    </form>`
-        : ""}
   ${orders.length === 0
         ? `<p class="muted">No orders in this view.</p>`
         : `<div class="table-scroll"><table class="table rows-clickable"><thead><tr>
@@ -1903,13 +1950,15 @@ export function adminOrdersPage(
       <th></th>
     </tr></thead><tbody>${rows}</tbody></table></div>
     <div class="list-more">
-      <p class="muted small">Showing ${orders.length}${hasMore ? ` of ${total} matching` : ""}</p>
+      <p class="muted small">Showing <strong>${orders.length}</strong> of <strong>${total}</strong> ${status === "all" ? "orders" : `${esc((STATUS_LABELS[status as OrderStatus] ?? status).toLowerCase())} orders`
+        }${status === "all" ? "" : ` · <strong>${allOrders}</strong> in total across every status`}</p>
       ${hasMore ? `<a class="btn btn-ghost btn-block" href="${moreHref()}">Load ${Math.min(50, Math.max(total - orders.length, 0)) || 50} more</a>` : ""}
     </div>`
       }
   ${orders.map((order) => orderModal(order, errorOrder === null || errorOrder === order.id ? error : undefined)).join("")}
   ${orders.filter((order) => hasContract(order, eventsByOrder.get(order.id) ?? [])).map(contractModal).join("")}
   ${statusConfirmUi()}
+  ${deleteConfirmUi()}
   ${invoiceConfirmUi()}
   ${contractFrameRefresh()}
   ${fieldSaveAsync()}
@@ -1967,14 +2016,14 @@ export function adminOrderPage(
   </div>
 
   ${hasContract(order, events)
-      ? `<div class="modal-actions mt">
+        ? `<div class="modal-actions mt">
     <a class="btn btn-accent" href="/admin/orders/${order.id}/contract">View contract</a>
     <a class="btn btn-ghost" href="/admin/orders/${order.id}/contract?download=1">Download Word</a>
   </div>`
-      : ""}
+        : ""}
 
   ${invoicesUnlocked(order)
-      ? `<h2 class="section-title mt">Invoices</h2>
+        ? `<h2 class="section-title mt">Invoices</h2>
   <p class="muted small">Optional. Send either invoice whenever you need it; marking one paid is allowed at any stage from Contract draft on.</p>
   <div class="invoice-actions">
     ${invoiceAction(order, events, "client")}
@@ -1982,7 +2031,7 @@ export function adminOrderPage(
   </div>
   ${invoiceTotalLine(events)}
   ${invoicePreviewScript()}`
-      : ""}
+        : ""}
 
   <h2 class="section-title mt">Full record</h2>
   ${orderFieldsTable(order, `/admin/orders/${order.id}`, units.length > 0)}
@@ -2016,13 +2065,12 @@ export function adminOrderPage(
     </form>
 
     ${order.status === "cancelled"
-      ? `    <form class="card quote-form card-danger" method="post" action="/admin/orders/${order.id}/delete"
-        onsubmit="return confirm('Delete ${esc(order.number)} for good? Photos, contracts and history go with it. This cannot be undone.');">
+        ? `    <form class="card quote-form card-danger" method="post" action="/admin/orders/${order.id}/delete">
       <h3>Delete order</h3>
       <p class="muted small">This order is cancelled, so it can be removed. Everything attached to it — photos, contracts, history — is deleted too, and the number is never reused.</p>
-      <button class="btn btn-danger btn-block" type="submit">Delete ${esc(order.number)}</button>
+      <button class="btn btn-danger btn-block" type="button" data-delete-order data-order-number="${esc(order.number)}">Delete ${esc(order.number)}</button>
     </form>`
-      : ""}
+        : ""}
     ${order.status === "confirmed" ? `    <form class="card quote-form" method="post" action="/admin/orders/${order.id}/carrier">
       <h3>Assign carrier</h3>
       <label class="field"><span>Company</span><input name="carrier_name" required value="${esc(order.carrier_name ?? "")}"></label>
@@ -2068,6 +2116,7 @@ export function adminOrderPage(
   <h2 class="section-title mt">History</h2>
   <table class="table"><thead><tr><th>When</th><th>Event</th><th>Note</th><th>By</th></tr></thead><tbody>${eventRows}</tbody></table>
   ${statusConfirmUi()}
+  ${deleteConfirmUi()}
   ${invoiceConfirmUi()}
   ${contractFrameRefresh()}
   ${fieldSaveAsync()}
@@ -2242,7 +2291,7 @@ export function accountPage(
   </form>
 
   ${calendar
-      ? `<h2 class="section-title mt">Delivery calendar</h2>
+        ? `<h2 class="section-title mt">Delivery calendar</h2>
   <div class="card">
     <p>Subscribe once and every pickup and delivery ETA lands in your calendar app — Apple Calendar, Google Calendar, Outlook. It refreshes on its own, so a moved ETA moves in the calendar too.</p>
     <p class="muted small">Paste this address into Apple Calendar → <em>File → New Calendar Subscription</em>, or Google Calendar → <em>Other calendars → From URL</em>:</p>
@@ -2250,7 +2299,7 @@ export function accountPage(
     <p><a class="btn btn-accent btn-small" href="${esc(calendar.webcal)}">Open in Apple Calendar</a></p>
     <p class="muted small">The address is the password: anyone who has it can read the feed. Do not post it anywhere public. Ask me to regenerate it if it leaks.</p>
   </div>`
-      : ""}
+        : ""}
 </section>`,
   });
 }

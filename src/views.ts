@@ -2,6 +2,10 @@ import { adminInboxUi } from "./inbox.ts";
 import { LEAD_STATUSES, LEAD_STATUS_LABELS, type LeadStatus } from "./leads.ts";
 import { conditionLabel } from "./quote.ts";
 import { stateName } from "./states.ts";
+import { classifyTouch, cleanPageLocation } from "./traffic.ts";
+
+/** Our own hostnames: a visit from one of them is not a referral. */
+const SELF_HOSTS = ["bondautotransport.com", "bondautotransport.muntean2stefan.workers.dev"];
 
 export const site = {
   name: "Bond Auto Transport",
@@ -100,9 +104,9 @@ export function conditionTag(condition: string): string {
   return condition === "running" ? esc(label) : `<strong class="condition-alert">${esc(label)}</strong>`;
 }
 
-const GA_MEASUREMENT_ID = "G-3JXJLCZL4L";
+export const GA_MEASUREMENT_ID = "G-3JXJLCZL4L";
 /** Bump when styles.css changes, so phones do not keep a stale sheet. */
-const ASSET_VERSION = "2026-11-13-3";
+const ASSET_VERSION = "2026-11-23-1";
 
 const NAV = [
   { href: "/services/open", label: "Open transport" },
@@ -144,11 +148,56 @@ export function layout(options: {
   return `<!doctype html>
 <html lang="en"${options.admin ? ' data-admin="1"' : ""}>
 <head>
+${options.admin
+      ? ""
+      : `<script async src="https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}"></script>
+<script>
+window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+// ?debug_mode=1 sends the events to GA4 DebugView for live inspection.
+var gaDebug = new URLSearchParams(location.search).get('debug_mode') === '1';
+// The bundler wraps inner functions in __name(fn, "name"); the Worker defines that
+// helper, the browser does not. A no-op stand-in keeps the inlined copies working.
+var __name = function (fn) { return fn; };
+var cleanPageLocation = ${cleanPageLocation.toString()};
+var classifyTouch = ${classifyTouch.toString()};
+// GA4 records page_location without click ids and other per-visit tokens, so each
+// fbclid/ttclid/srsltid visit does not become its own landing page. utm_* and the
+// Google Ads ids stay: GA4 and Ads attribute the session on them.
+var gaConfig = { page_location: cleanPageLocation(location.href) };
+// The previous page's URL travels as page_referrer: clean it the same way, so the
+// page after an order page does not leak that order's tracking token.
+if (document.referrer) gaConfig.page_referrer = cleanPageLocation(document.referrer);
+if (gaDebug) gaConfig.debug_mode = true;
+gtag('config', '${GA_MEASUREMENT_ID}', gaConfig);
+// Where this visitor came from. The touch is kept for 90 days, so a visitor who
+// lands from an ad and quotes three pages (or three days) later keeps the ad as
+// the source. Last non-direct click wins, the same rule GA4 and Google Ads use.
+window.chsAttr = (function () {
+  var KEY = 'chs_attr';
+  var TTL = 90 * 24 * 60 * 60 * 1000;
+  var empty = { source: 'direct', medium: 'none', campaign: '', term: '', content: '', click_id: '', click_type: '', referrer: '', landing: location.pathname, ts: Date.now() };
+  try {
+    var touch = classifyTouch(location.search, document.referrer, ${JSON.stringify(SELF_HOSTS)}.concat([location.hostname]));
+    if (touch) {
+      touch.landing = location.pathname;
+      touch.ts = Date.now();
+      localStorage.setItem(KEY, JSON.stringify(touch));
+      if (!localStorage.getItem(KEY + '_first')) localStorage.setItem(KEY + '_first', JSON.stringify(touch));
+      return touch;
+    }
+    var stored = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (stored && Date.now() - stored.ts < TTL) return stored;
+  } catch (error) {}
+  return empty;
+})();
+</script>`}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${options.admin
-  ? `<script>try{if(localStorage.getItem("chs_theme")==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}</script>`
-  : ""}
+      ? `<script>try{if(localStorage.getItem("chs_theme")==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}</script>`
+      : ""}
 <title>${esc(options.title)}</title>
 <meta name="description" content="${esc(options.description)}">
 ${canonicalUrl ? `<link rel="canonical" href="${esc(canonicalUrl)}">` : ""}
@@ -158,6 +207,7 @@ ${canonicalUrl ? `<link rel="canonical" href="${esc(canonicalUrl)}">` : ""}
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
 <link rel="stylesheet" href="/styles.css?v=${ASSET_VERSION}">
+${options.admin ? `<link rel="stylesheet" href="/admin.css?v=${ASSET_VERSION}">` : ""}
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${esc(site.name)}">
 <meta property="og:title" content="${esc(options.title)}">
@@ -169,53 +219,36 @@ ${canonicalUrl ? `<link rel="canonical" href="${esc(canonicalUrl)}">` : ""}
 <meta name="twitter:description" content="${esc(options.description)}">
 <meta name="twitter:image" content="${esc(site.url)}/photos/open-1.jpg">
 <script type="application/ld+json">${JSON.stringify({
-    "@context": "https://schema.org",
-    "@type": "MovingCompany",
-    "@id": `${site.url}/#organization`,
-    name: site.name,
-    legalName: site.legalName,
-    description: options.description,
-    telephone: site.phone,
-    email: site.email,
-    url: site.url,
-    logo: `${site.url}/logo.png`,
-    image: `${site.url}/photos/open-1.jpg`,
-    priceRange: "$$",
-    areaServed: { "@type": "Country", name: "United States" },
-    address: {
-      "@type": "PostalAddress",
-      streetAddress: "8332 Regents Rd Unit 1B",
-      addressLocality: "San Diego",
-      addressRegion: "CA",
-      postalCode: "92122",
-      addressCountry: "US",
-    },
-    openingHoursSpecification: {
-      "@type": "OpeningHoursSpecification",
-      dayOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
-      opens: "08:00",
-      closes: "20:00",
-    },
-    sameAs: SOCIAL_LINKS.map((link) => link.href),
-  })}</script>
-<script async src="https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}"></script>
-<script>
-window.dataLayer = window.dataLayer || [];
-function gtag(){dataLayer.push(arguments);}
-gtag('js', new Date());
-if (location.pathname.indexOf('/admin') !== 0) {
-  gtag('config', '${GA_MEASUREMENT_ID}');
-  try {
-    var params = new URLSearchParams(location.search);
-    var ref = document.referrer ? new URL(document.referrer).hostname : '';
-    gtag('event', 'traffic_source', {
-      source: params.get('utm_source') || ref || 'direct',
-      medium: params.get('utm_medium') || (params.get('gclid') ? 'cpc' : 'organic'),
-      campaign: params.get('utm_campaign') || ''
-    });
-  } catch (error) {}
-}
-</script>
+        "@context": "https://schema.org",
+        "@type": "MovingCompany",
+        "@id": `${site.url}/#organization`,
+        name: site.name,
+        legalName: site.legalName,
+        description: options.description,
+        telephone: site.phone,
+        email: site.email,
+        url: site.url,
+        logo: `${site.url}/logo.png`,
+        image: `${site.url}/photos/open-1.jpg`,
+        priceRange: "$$",
+        areaServed: { "@type": "Country", name: "United States" },
+        address: {
+          "@type": "PostalAddress",
+          streetAddress: "8332 Regents Rd Unit 1B",
+          addressLocality: "San Diego",
+          addressRegion: "CA",
+          postalCode: "92122",
+          addressCountry: "US",
+        },
+        openingHoursSpecification: {
+          "@type": "OpeningHoursSpecification",
+          dayOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+          opens: "08:00",
+          closes: "20:00",
+        },
+        sameAs: SOCIAL_LINKS.map((link) => link.href),
+      })}</script>
+
 ${!options.admin && site.clarityId
       ? `<script type="text/javascript">
 (function(c,l,a,r,i,t,y){
@@ -279,8 +312,8 @@ ${options.admin ? "" : `<footer class="site-footer">
       <a href="/our-partners">Our partners</a>
     </div>
     ${options.admin
-      ? ""
-      : `<div>
+        ? ""
+        : `<div>
       <p class="footer-heading">Reach dispatch</p>
       <a href="tel:${esc(site.phone.replace(/[^0-9+]/g, ""))}">${esc(site.phone)}</a>
       <a href="mailto:${esc(site.email)}">${esc(site.email)}</a>
@@ -650,11 +683,10 @@ ${options.admin ? "" : `<footer class="site-footer">
 <script>
 (function () {
   if (typeof window.gtag !== "function") return;
-  if (location.pathname.indexOf("/admin") === 0) return;
 
   var sent = {};
 
-  function page() { return location.pathname; }
+  function page() { return location.pathname.replace(/^[/]track[/][^/]+/, "/track/:token"); }
   function clean(value) { return String(value || "").replace(/\\s+/g, " ").trim().slice(0, 60); }
   function fieldName(el) { return el.getAttribute("name") || el.id || el.type || "field"; }
   function fieldLabel(el) {
@@ -840,7 +872,6 @@ ${options.admin ? "" : `<footer class="site-footer">
 </div>
 <script>
 (function () {
-  if (location.pathname.startsWith("/admin")) return;
   var widget = document.getElementById("chat-widget");
   if (!widget) return;
   widget.hidden = false;
@@ -1509,6 +1540,13 @@ ${options.admin ? "" : `<footer class="site-footer">
         var first = fields(current)[0];
         if (first) first.focus({ preventScroll: true });
       }
+      // Keep the new step in view: on a phone the old scroll position left the
+      // customer halfway down the next step, which read like the form jumped.
+      var anchor = form.querySelector(".quote-steps") || steps[current];
+      if (anchor) {
+        var top = anchor.getBoundingClientRect().top + window.pageYOffset - 14;
+        if (window.pageYOffset > top + 4) window.scrollTo({ top: top, behavior: "smooth" });
+      }
     }
 
     // Each step gets its own history entry, so the browser Back button walks the
@@ -1971,30 +2009,18 @@ ${!options.admin
       ? `<script>
 (function () {
   // Every form carries where this visit came from, so the database knows the channel.
-  var params = new URLSearchParams(location.search);
-  var source = params.get("utm_source") || "";
-  var medium = params.get("utm_medium") || "";
-  var campaign = params.get("utm_campaign") || "";
-  var clickId = params.get("gclid") || params.get("fbclid") || "";
-
-  if (!source && !medium && !clickId) {
-    try {
-      var ref = document.referrer ? new URL(document.referrer) : null;
-      if (ref && ref.hostname && ref.hostname.indexOf(location.hostname) === -1) {
-        source = ref.hostname.replace(/^www\./, "");
-        medium = "referral";
-      }
-    } catch (error) {}
-  }
+  // The touch comes from the head script, which remembers it across pages and days.
+  var attr = window.chsAttr || {};
 
   function stamp() {
     Array.prototype.forEach.call(document.querySelectorAll("form"), function (form) {
       if ((form.getAttribute("method") || "get").toLowerCase() !== "post") return;
       [
-        ["utm_source", source],
-        ["utm_medium", medium],
-        ["utm_campaign", campaign],
-        ["click_id", clickId],
+        ["utm_source", attr.source === "direct" ? "" : attr.source],
+        ["utm_medium", attr.medium === "none" ? "" : attr.medium],
+        ["utm_campaign", attr.campaign],
+        ["click_id", attr.click_id],
+        ["click_type", attr.click_type],
       ].forEach(function (pair) {
         if (!pair[1]) return;
         if (form.querySelector('input[name="' + pair[0] + '"]')) return;
@@ -2177,9 +2203,9 @@ export function quoteForm(values: QuoteFormValues = {}, error?: string): string 
           </button>
           <ul class="year-list" role="listbox" aria-label="Vehicle year" data-year-list hidden>
             ${VEHICLE_YEARS.map(
-              (year) =>
-                `<li role="option" class="year-option${values.vehicle_year === year ? " is-selected" : ""}" data-year="${year}" tabindex="-1" aria-selected="${values.vehicle_year === year ? "true" : "false"}">${year}</li>`,
-            ).join("")}
+    (year) =>
+      `<li role="option" class="year-option${values.vehicle_year === year ? " is-selected" : ""}" data-year="${year}" tabindex="-1" aria-selected="${values.vehicle_year === year ? "true" : "false"}">${year}</li>`,
+  ).join("")}
             ${values.vehicle_year && !VEHICLE_YEARS.includes(values.vehicle_year) ? `<li role="option" class="year-option is-selected" data-year="${v("vehicle_year")}" tabindex="-1" aria-selected="true">${v("vehicle_year")}</li>` : ""}
           </ul>
         </div>
@@ -2414,6 +2440,100 @@ function transitEstimate(distance: number): string {
   return "5–7 days";
 }
 
+/** What the database stored for a new lead, echoed to GA4 so both sides match. */
+export interface QuoteConversion {
+  leadId: number;
+  orderNumber?: string;
+  source: string;
+  medium: string;
+  campaign: string;
+  clickType: string;
+  hasClickId: boolean;
+}
+
+/**
+ * The `quote_shown` conversion: one per saved lead. Its parameters are the values
+ * written to the database, so a GA4 conversion can be matched to the admin record
+ * by `lead_id` / `order_number`, and its source is the one the lead was stored with.
+ */
+function quoteConversionScript(conversion: QuoteConversion, result?: { total: number; deposit: number; distance: number; transport: string; vehicles?: number; originState?: string | null; destState?: string | null }): string {
+  const payload = {
+    lead_id: String(conversion.leadId),
+    order_number: conversion.orderNumber ?? "",
+    priced: result ? "yes" : "no",
+    lead_source: conversion.source,
+    lead_medium: conversion.medium,
+    lead_campaign: conversion.campaign,
+    lead_click_type: conversion.clickType,
+    lead_has_click_id: conversion.hasClickId ? "yes" : "no",
+    ...(result
+      ? {
+        value: result.total,
+        currency: "USD",
+        deposit: result.deposit,
+        distance_miles: result.distance,
+        transport: result.transport,
+        vehicles: result.vehicles ?? 1,
+        origin_state: result.originState ?? "",
+        dest_state: result.destState ?? "",
+      }
+      : {}),
+  };
+  return `<script>
+(function () {
+  var payload = ${JSON.stringify(payload).replace(/</g, "\\u003c")};
+  payload.page_path = location.pathname;
+  // A reload of the result page must not count the same lead twice.
+  var key = "chs_conv_" + payload.lead_id;
+  try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, "1"); } catch (error) {}
+  if (typeof window.gtag === "function") window.gtag("event", "quote_shown", payload);
+})();
+</script>`;
+}
+
+/**
+ * The `booking_submitted` conversion: one per booking the server accepted. Values
+ * come from the stored order, so GA4 and the admin agree on number, price and source.
+ */
+export function bookingConversionScript(order: {
+  id: number;
+  number: string;
+  price: number;
+  lead_id: number | null;
+  source: string | null;
+  medium: string | null;
+  campaign: string | null;
+  click_id: string | null;
+  transport_type: string | null;
+  origin_state: string | null;
+  dest_state: string | null;
+  distance_miles: number | null;
+}): string {
+  const payload = {
+    order_number: order.number,
+    lead_id: order.lead_id ? String(order.lead_id) : "",
+    from_quote: order.lead_id ? "yes" : "no",
+    value: order.price,
+    currency: "USD",
+    lead_source: order.source || "direct",
+    lead_medium: order.medium || "none",
+    lead_campaign: order.campaign || "",
+    lead_has_click_id: order.click_id ? "yes" : "no",
+    transport: order.transport_type || "",
+    origin_state: order.origin_state || "",
+    dest_state: order.dest_state || "",
+    distance_miles: order.distance_miles ?? 0,
+  };
+  return `<script>
+(function () {
+  var payload = ${JSON.stringify(payload).replace(/</g, "\\u003c")};
+  var key = "chs_book_" + payload.order_number;
+  try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, "1"); } catch (error) {}
+  if (typeof window.gtag === "function") window.gtag("event", "booking_submitted", payload);
+})();
+</script>`;
+}
+
 export function quotePage(options: {
   values: QuoteFormValues;
   leadId?: number;
@@ -2427,6 +2547,8 @@ export function quotePage(options: {
     deposit: number;
     breakdown: string;
     vehicles?: number;
+    originState?: string | null;
+    destState?: string | null;
     units?: {
       label: string;
       condition: string;
@@ -2439,6 +2561,8 @@ export function quotePage(options: {
     estimated: boolean;
   };
   error?: string;
+  /** Set only when this request saved a new lead: the page then reports one conversion. */
+  conversion?: QuoteConversion;
 }): string {
   const result = options.result;
 
@@ -2526,6 +2650,7 @@ export function quotePage(options: {
         <span>Transport<strong>${esc(result.transport)}</strong></span>
       </div>
 
+      ${options.conversion ? quoteConversionScript(options.conversion, result) : ""}
       <div class="summary-price-card">
         <div class="summary-price-head">
           <p class="eyebrow">Your quoted price</p>
@@ -2577,29 +2702,29 @@ export function quotePage(options: {
           <div><dt>Distance</dt><dd>${result.distance.toLocaleString()} miles</dd></div>
           ${result.vehicles && result.vehicles > 1 ? `<div><dt>Vehicles</dt><dd><strong>${result.vehicles}</strong></dd></div>` : ""}
           ${editRow(
-            "Pickup",
-            `${esc(options.values.origin_zip ?? "")} · ${esc(result.origin)}`,
-            ["origin_zip"],
-            `<label class="field"><span>Pickup ZIP</span><input name="origin_zip" inputmode="numeric" maxlength="5" required value="${esc(options.values.origin_zip ?? "")}"></label>`,
-          )}
+        "Pickup",
+        `${esc(options.values.origin_zip ?? "")} · ${esc(result.origin)}`,
+        ["origin_zip"],
+        `<label class="field"><span>Pickup ZIP</span><input name="origin_zip" inputmode="numeric" maxlength="5" required value="${esc(options.values.origin_zip ?? "")}"></label>`,
+      )}
           ${editRow(
-            "Delivery",
-            `${esc(options.values.dest_zip ?? "")} · ${esc(result.destination)}`,
-            ["dest_zip"],
-            `<label class="field"><span>Delivery ZIP</span><input name="dest_zip" inputmode="numeric" maxlength="5" required value="${esc(options.values.dest_zip ?? "")}"></label>`,
-          )}
+        "Delivery",
+        `${esc(options.values.dest_zip ?? "")} · ${esc(result.destination)}`,
+        ["dest_zip"],
+        `<label class="field"><span>Delivery ZIP</span><input name="dest_zip" inputmode="numeric" maxlength="5" required value="${esc(options.values.dest_zip ?? "")}"></label>`,
+      )}
           ${editRow(
-            "Transport",
-            esc(result.transport),
-            ["transport_type"],
-            `<label class="field"><span>Transport</span><select name="transport_type"><option value="open"${options.values.transport_type === "enclosed" ? "" : " selected"}>Open trailer</option><option value="enclosed"${options.values.transport_type === "enclosed" ? " selected" : ""}>Enclosed trailer</option></select></label>`,
-          )}
+        "Transport",
+        esc(result.transport),
+        ["transport_type"],
+        `<label class="field"><span>Transport</span><select name="transport_type"><option value="open"${options.values.transport_type === "enclosed" ? "" : " selected"}>Open trailer</option><option value="enclosed"${options.values.transport_type === "enclosed" ? " selected" : ""}>Enclosed trailer</option></select></label>`,
+      )}
           ${editRow(
-            "Pickup date",
-            options.values.available_date ? esc(dateOnly(options.values.available_date)) : "Flexible",
-            ["available_date"],
-            `<div class="field"><span>Pickup date</span>${datePicker("available_date", options.values.available_date ?? "", false, true)}</div>`,
-          )}
+        "Pickup date",
+        options.values.available_date ? esc(dateOnly(options.values.available_date)) : "Flexible",
+        ["available_date"],
+        `<div class="field"><span>Pickup date</span>${datePicker("available_date", options.values.available_date ?? "", false, true)}</div>`,
+      )}
           <div><dt>Transit estimate</dt><dd>${transitEstimate(result.distance)}</dd></div>
         </dl>
       </div>
@@ -2608,11 +2733,11 @@ export function quotePage(options: {
         <h3>${result.units && result.units.length > 1 ? `Vehicles (${result.units.length})` : "Vehicle"}</h3>
         ${result.units && result.units.length > 1
           ? `<ul class="unit-list">${result.units
-              .map(
-                (unit, index) =>
-                  `<li><span class="unit-index">${index + 1}</span><span class="unit-label"><strong>${esc(unit.label)}</strong><span class="muted small">${esc(unit.condition)}</span></span><span class="unit-price">${money(unit.price)}</span><form method="post" action="/quote/refresh" class="unit-remove"><input type="hidden" name="remove_unit" value="1">${hiddenBase}${unitHidden(index)}<button class="unit-remove-btn" type="submit" aria-label="Remove ${esc(unit.label)}" title="Remove this vehicle">×</button></form></li>`,
-              )
-              .join("")}</ul>`
+            .map(
+              (unit, index) =>
+                `<li><span class="unit-index">${index + 1}</span><span class="unit-label"><strong>${esc(unit.label)}</strong><span class="muted small">${esc(unit.condition)}</span></span><span class="unit-price">${money(unit.price)}</span><form method="post" action="/quote/refresh" class="unit-remove"><input type="hidden" name="remove_unit" value="1">${hiddenBase}${unitHidden(index)}<button class="unit-remove-btn" type="submit" aria-label="Remove ${esc(unit.label)}" title="Remove this vehicle">×</button></form></li>`,
+            )
+            .join("")}</ul>`
           : `<dl class="summary-rows">
           ${editRow(
             "Vehicle",
@@ -2661,6 +2786,7 @@ export function quotePage(options: {
     description: "Instant open and enclosed vehicle transport pricing from your pickup and delivery ZIP codes.",
     canonical: "/get-quote",
     body: `
+${options.conversion ? quoteConversionScript(options.conversion) : ""}
 <section class="wrap section">
   <h1 class="page-title">Get your price</h1>
   <div class="quote-layout">
@@ -2975,6 +3101,71 @@ export function staleTrackPage(): string {
     <a class="btn btn-accent" href="/get-quote">Get a price</a>
     <a class="btn btn-ghost" href="tel:${site.phone.replace(/\D/g, "")}">Call ${esc(site.phone)}</a>
   </p>
+</section>`,
+  });
+}
+
+/** A page that reports, in the browser, whether Google Analytics is really sending. */
+export function gaCheckPage(measurementId: string): string {
+  return layout({
+    title: "Analytics check — Bond Auto Transport",
+    description: "Confirms whether Google Analytics receives this visit.",
+    body: `<section class="wrap section">
+  <p class="eyebrow">Diagnostics</p>
+  <h1 class="page-title">Is Analytics receiving this visit?</h1>
+  <p class="lede narrow">Open GA4 → <strong>Reports → Realtime</strong> in another tab. This page sends a hit with the title <strong>GA-CHECK</strong>, so you can look for it there.</p>
+
+  <div class="card mt">
+    <h3>What this browser reports</h3>
+    <table class="table"><tbody>
+      <tr><th>Measurement ID in the page</th><td><code>${esc(measurementId)}</code></td></tr>
+      <tr><th>gtag.js loaded</th><td id="ga-loaded">checking…</td></tr>
+      <tr><th>Requests sent to Google</th><td id="ga-hits">checking…</td></tr>
+      <tr><th>Accepted by Google</th><td id="ga-status">checking…</td></tr>
+      <tr><th>Ad-blocker</th><td id="ga-blocked">checking…</td></tr>
+    </tbody></table>
+    <p class="muted small mt" id="ga-verdict">Checking…</p>
+  </div>
+
+  <div class="card mt">
+    <h3>If something shows red</h3>
+    <ul class="ticks">
+      <li><strong>gtag.js not loaded</strong> — an extension is blocking googletagmanager.com. Try an incognito window with extensions off.</li>
+      <li><strong>Requests sent, but GA4 shows nothing</strong> — the Measurement ID above does not match a live property. Compare it with GA4 → Admin → Data streams.</li>
+      <li><strong>Realtime is empty after 60 seconds</strong> — check you are in the right account and property in GA4.</li>
+    </ul>
+  </div>
+
+  <script>
+  (function () {
+    function set(id, text, ok) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = text;
+      el.style.color = ok === true ? "#4d7020" : ok === false ? "#b23030" : "";
+      el.style.fontWeight = "600";
+    }
+    setTimeout(function () {
+      var loaded = typeof window.gtag === "function";
+      set("ga-loaded", loaded ? "yes" : "no — blocked", loaded);
+
+      var hits = performance.getEntriesByType("resource").filter(function (entry) {
+        return entry.name.indexOf("/g/collect") !== -1;
+      });
+      set("ga-hits", hits.length ? hits.length + " request(s)" : "none", hits.length > 0);
+      set("ga-status", hits.length ? "204 (accepted)" : "nothing to confirm", hits.length > 0);
+      set("ga-blocked", hits.length ? "not blocking" : "possibly blocking", hits.length > 0);
+
+      var verdict = document.getElementById("ga-verdict");
+      if (!verdict) return;
+      if (loaded && hits.length) {
+        verdict.textContent = "This browser is sending to " + ${JSON.stringify(measurementId)} + ". If Realtime stays empty, the Measurement ID does not belong to the property you are watching.";
+      } else {
+        verdict.textContent = "Nothing left this browser. Disable the ad-blocker and reload this page.";
+      }
+    }, 4000);
+  })();
+  </script>
 </section>`,
   });
 }

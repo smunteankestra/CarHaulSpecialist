@@ -192,16 +192,14 @@ export function contractDocument(order: ContractOrder, units: ContractUnit[]): s
 
   <h2 class="section">Order information schedule / payment</h2>
   <table>
-    ${scheduleRow("Unit #", [rows.length > 1 ? `1 – ${rows.length}` : String(rows[0]?.position ?? 1)])}
     ${scheduleRow("Pick up ETA", [dateOnly(order.pickup_eta)])}
     ${scheduleRow("Delivery ETA", [dateOnly(order.delivery_eta)])}
     ${scheduleRow("Trailer type", [TRAILER_LABEL[order.transport_type ?? ""] ?? text(order.transport_type)])}
     ${scheduleRow("Total amount", [money(clientAmount)])}
     ${scheduleRow("Carrier fee", [money(carrierAmount)])}
-    ${scheduleRow("Carrier payment method", [text(order.carrier_invoice_method)])}
+    ${scheduleRow("Carrier fee payment method", [text(order.carrier_invoice_method)])}
     ${scheduleRow("Broker fee", [order.broker_fee !== null ? money(order.broker_fee) : "—"])}
-    ${scheduleRow("Client payment method", [text(order.client_invoice_method)])}
-    ${scheduleRow("Payee", ["MGV Advisors LLC"])}
+    ${scheduleRow("Broker fee payment method", [text(order.client_invoice_method)])}
   </table>
 
   <h2 class="section">Origin / destination</h2>
@@ -237,7 +235,6 @@ export function contractDocument(order: ContractOrder, units: ContractUnit[]): s
 export function contractDocx(order: ContractOrder, units: ContractUnit[]): Uint8Array {
   const clientAmount = order.client_invoice_amount ?? order.final_quote ?? order.price;
   const rows = units.length ? units : [orderAsUnit(order)];
-  const first = rows[0];
 
   // Measurements taken from the HTML: body 12px, headings 11px grey, terms 10.5px.
   const BODY = 24;
@@ -257,15 +254,13 @@ export function contractDocx(order: ContractOrder, units: ContractUnit[]): Uint8
   });
 
   const infoRows: string[][] = [
-    ["Unit #", String(rows.length > 1 ? `1 – ${rows.length}` : first?.position ?? 1)],
     ["Pick up ETA", dateOnly(order.pickup_eta)],
     ["Delivery ETA", dateOnly(order.delivery_eta)],
     ["Total amount", money(clientAmount)],
     ["Carrier fee", money(order.carrier_fee)],
-    ["Carrier payment method", text(order.carrier_invoice_method)],
+    ["Carrier fee payment method", text(order.carrier_invoice_method)],
     ["Broker fee", order.broker_fee !== null ? money(order.broker_fee) : "—"],
-    ["Client payment method", text(order.client_invoice_method)],
-    ["Payee", "MGV Advisors LLC"],
+    ["Broker fee payment method", text(order.client_invoice_method ?? order.payment_method)],
     ["Trailer type", TRAILER_LABEL[order.transport_type ?? ""] ?? text(order.transport_type)],
   ];
 

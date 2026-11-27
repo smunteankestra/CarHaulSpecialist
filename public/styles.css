@@ -558,30 +558,6 @@ a.card:hover {
   margin-top: 1.5rem;
 }
 
-/* admin */
-.narrow-wrap {
-  max-width: 420px;
-}
-
-.admin-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 1rem;
-  margin-bottom: 1.2rem;
-  flex-wrap: wrap;
-}
-
-.admin-user {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.admin-user form {
-  margin: 0;
-}
-
 /* footer */
 .site-footer {
   background: var(--ink);
@@ -636,27 +612,6 @@ a.card:hover {
   .quote-side {
     position: static;
   }
-}
-
-/* phase 2: orders, tracking, invoices */
-.admin-nav {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 0.4rem;
-}
-
-.admin-nav a {
-  padding: 0.3rem 0.7rem;
-  border-radius: 999px;
-  border: 1px solid #d7e0e8;
-  font-size: 0.85rem;
-  color: var(--muted);
-}
-
-.admin-nav a.active {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: #fff;
 }
 
 .badge {
@@ -945,6 +900,14 @@ a.card:hover {
 
 .row-link {
   font-weight: 650;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.row-link:hover,
+.row-link:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 /* order detail */
@@ -1921,15 +1884,20 @@ a.card:hover {
 
 .field-edit-btn {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   color: var(--accent);
   border: 1px solid var(--accent);
-  border-radius: 6px;
-  padding: 0 0.35rem;
-  line-height: 1.5;
-  font-size: 0.8rem;
+  border-radius: 8px;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0.15rem 0.45rem;
+  line-height: 1.2;
+  font-size: 1rem;
   background: #fff;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .field-edit-btn:hover,
@@ -2127,34 +2095,6 @@ main {
 
 .site-footer {
   margin-top: auto;
-}
-
-/* larger admin navigation */
-.admin-nav {
-  flex-wrap: wrap;
-  gap: 0.55rem;
-}
-
-.admin-nav a {
-  padding: 0.55rem 1.05rem;
-  font-size: 0.95rem;
-  font-weight: 600;
-  color: var(--text);
-  background: #fff;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
-}
-
-.admin-nav a:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: #fff8f2;
-}
-
-.admin-nav a.active,
-.admin-nav a.active:hover {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: #fff;
 }
 
 /* status-colored order filters with counts */
@@ -2730,7 +2670,6 @@ main {
   padding-right: 0.65rem;
 }
 
-
 /* small info badge with a hover/focus description */
 .info-tip {
   position: relative;
@@ -3139,6 +3078,7 @@ main {
 .confirm-loading[hidden] {
   display: none;
 }
+
 /* additional vehicles in the instant quote */
 .extra-vehicle {
   margin: 0.8rem 0;
@@ -3752,14 +3692,6 @@ main {
   color: #8a0303;
 }
 
-/* admin live inbox: bell + toasts */
-.inbox {
-  position: fixed;
-  top: 0.9rem;
-  right: 1rem;
-  z-index: 120;
-}
-
 .inbox-bell {
   position: relative;
   display: inline-flex;
@@ -3883,8 +3815,6 @@ main {
   font-size: 0.8rem;
   color: var(--muted);
 }
-
-
 
 /* the "Mark all seen" button answers instead of acting */
 .inbox-note {
@@ -4550,13 +4480,18 @@ main {
 
 /* status colours */
 .gantt-quoted { background: #e3e9ef; }
-.gantt-confirmed { background: #d6e6f7; }
-.gantt-contract_draft { background: #e2dbf5; }
-.gantt-assigned { background: #fbe6c8; }
-.gantt-picked_up { background: #cdeae4; }
-.gantt-delivered { background: #dcecc4; }
-.gantt-paid { background: #c7e3c3; }
 
+.gantt-confirmed { background: #d6e6f7; }
+
+.gantt-contract_draft { background: #e2dbf5; }
+
+.gantt-assigned { background: #fbe6c8; }
+
+.gantt-picked_up { background: #cdeae4; }
+
+.gantt-delivered { background: #dcecc4; }
+
+.gantt-paid { background: #c7e3c3; }
 
 /* settled order: deeper green than Payments, so the two read apart */
 .chip-status-paid_in_full {
@@ -4811,8 +4746,6 @@ input.is-invalid {
   }
 }
 
-
-
 /* every order saved on this device */
 .my-orders {
   display: grid;
@@ -4890,6 +4823,18 @@ input.is-invalid {
   width: 1%;
   white-space: nowrap;
   text-align: right;
+  /* the row-wide link overlay must not swallow clicks on this cell */
+  position: relative;
+  z-index: 2;
+}
+
+/* anything interactive inside a clickable row stays above the overlay */
+.rows-clickable tbody td form,
+.rows-clickable tbody td button,
+.rows-clickable tbody td input,
+.rows-clickable tbody td select {
+  position: relative;
+  z-index: 2;
 }
 
 .row-actions form {
@@ -4909,170 +4854,23 @@ input.is-invalid {
   background: #fffafa;
 }
 
-/* ---------- admin dark theme ---------- */
-[data-admin][data-theme="dark"] {
-  --paper: #0d141b;
-  --surface: #16202b;
-  --text: #e6edf3;
-  --muted: #93a5b5;
-  --line: #26333f;
-  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-  color-scheme: dark;
-}
-
-[data-admin][data-theme="dark"] body {
-  background: var(--paper);
-  color: var(--text);
-}
-
-[data-admin][data-theme="dark"] .site-header {
-  background: #0a1118;
-  border-bottom: 1px solid var(--line);
-}
-
-[data-admin][data-theme="dark"] .card,
-[data-admin][data-theme="dark"] .modal-card,
-[data-admin][data-theme="dark"] .chart-card,
-[data-admin][data-theme="dark"] .summary-card,
-[data-admin][data-theme="dark"] .invoice-card,
-[data-admin][data-theme="dark"] .tracking-card {
-  background: var(--surface);
-  border-color: var(--line);
-  color: var(--text);
-}
-
-[data-admin][data-theme="dark"] .table {
-  background: var(--surface);
-  border-color: var(--line);
-  color: var(--text);
-}
-
-[data-admin][data-theme="dark"] .table th {
-  background: #1b2836;
-  color: #c7d5e2;
-  border-color: var(--line);
-}
-
-[data-admin][data-theme="dark"] .table td,
-[data-admin][data-theme="dark"] .detail-table th,
-[data-admin][data-theme="dark"] .detail-table td {
-  border-color: #22303d;
-  color: var(--text);
-}
-
-[data-admin][data-theme="dark"] .table tr:hover td {
-  background: #1a2632;
-}
-
-[data-admin][data-theme="dark"] .field input,
-[data-admin][data-theme="dark"] .field select,
-[data-admin][data-theme="dark"] .field textarea,
-[data-admin][data-theme="dark"] .field-editor input,
-[data-admin][data-theme="dark"] .field-editor select,
-[data-admin][data-theme="dark"] .copy-field {
-  background: #101a24;
-  border-color: #2b3a48;
-  color: var(--text);
-}
-
-[data-admin][data-theme="dark"] .field input::placeholder,
-[data-admin][data-theme="dark"] .field textarea::placeholder {
-  color: #6b7f90;
-}
-
-[data-admin][data-theme="dark"] .admin-nav a,
-[data-admin][data-theme="dark"] .chip {
-  border-color: #2b3a48;
-  color: #b9c9d8;
-  background: #141f29;
-}
-
-[data-admin][data-theme="dark"] .admin-nav a.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #0d141b;
-}
-
-[data-admin][data-theme="dark"] .btn-ghost {
-  background: #141f29;
-  border-color: #2b3a48;
-  color: #dbe6ef;
-}
-
-[data-admin][data-theme="dark"] .btn-ghost:hover {
-  border-color: var(--accent);
-  color: #fff;
-}
-
-[data-admin][data-theme="dark"] .muted,
-[data-admin][data-theme="dark"] .muted.small {
-  color: var(--muted);
-}
-
-[data-admin][data-theme="dark"] .modal-backdrop,
-[data-admin][data-theme="dark"] .confirm-backdrop {
-  background: rgba(3, 8, 13, 0.72);
-}
-
-[data-admin][data-theme="dark"] .gantt-row {
-  border-bottom-color: #22303d;
-}
-
-[data-admin][data-theme="dark"] .gantt-row:hover {
-  background: #1a2632;
-}
-
-[data-admin][data-theme="dark"] .gantt-label {
-  background: #141f29;
-  color: #dbe6ef;
-}
-
-[data-admin][data-theme="dark"] .gantt-cell,
-[data-admin][data-theme="dark"] .gantt-day {
-  border-left-color: #22303d;
-}
-
-[data-admin][data-theme="dark"] .source-row,
-[data-admin][data-theme="dark"] .invoice-send-row {
-  color: var(--text);
-}
-
-[data-admin][data-theme="dark"] .spend-form,
-[data-admin][data-theme="dark"] .bulk-cancel {
-  border-color: #2b3a48;
-  background: #141f29;
-}
-
-[data-admin][data-theme="dark"] .card-danger {
-  background: #1d1414;
-  border-color: #4a2a2a;
-}
-
-[data-admin][data-theme="dark"] .flash {
-  background: #1a2a1a;
-  border-color: #33512f;
-  color: #d8eccb;
-}
-
-[data-admin][data-theme="dark"] .form-error {
-  color: #ff9b9b;
-}
-
 /* the toggle itself */
 .theme-toggle {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  margin-left: auto;
-  padding: 0.3rem 0.7rem;
+  height: 2.4rem;
+  padding: 0 0.75rem;
   border-radius: 999px;
   border: 1px solid #d7e0e8;
-  background: transparent;
+  background: #fff;
   color: var(--muted);
   font: inherit;
   font-size: 0.82rem;
+  font-weight: 600;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease;
+  box-shadow: 0 4px 12px rgba(12, 35, 56, 0.10);
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 
 .theme-toggle:hover {
@@ -5080,7 +4878,14 @@ input.is-invalid {
   color: var(--accent);
 }
 
-[data-admin][data-theme="dark"] .theme-toggle {
-  border-color: #2b3a48;
-  color: #b9c9d8;
+@media (max-width: 640px) {
+  .theme-toggle {
+    width: 2.4rem;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .theme-toggle span {
+    display: none;
+  }
 }

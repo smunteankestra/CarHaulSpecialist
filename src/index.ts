@@ -47,6 +47,7 @@ import { paypalLink, qrPng } from "./qr.ts";
 import { fallbackMakes, fallbackModels } from "./vehicles.ts";
 import { formatPhone } from "./phone.ts";
 import { deleteObject, getObject, putObject } from "./storage.ts";
+import { readTraffic, type Traffic } from "./traffic.ts";
 import { verifyTurnstile } from "./turnstile.ts";
 import { calendarPage, staffPerformancePage, type CalendarBar, type CalendarDay } from "./views-staff.ts";
 import {
@@ -85,6 +86,8 @@ import {
   homePage,
   howItWorksPage,
   legalPage,
+  GA_MEASUREMENT_ID,
+  gaCheckPage,
   notFoundPage,
   pricingPage,
   quotePage,
@@ -94,6 +97,7 @@ import {
   when,
   type LeadPhotoRow,
   type LeadRow,
+  type QuoteConversion,
   type QuoteFormValues,
 } from "./views.ts";
 
@@ -224,6 +228,11 @@ const PRIVATE_HEADERS = {
   "Cache-Control": "no-store, must-revalidate",
   "X-Robots-Tag": "noindex, nofollow, noarchive",
 };
+
+app.use("/admin/*", async (c, next) => {
+  await next();
+  c.header("X-Robots-Tag", "noindex, nofollow, noarchive");
+});
 
 app.use("/admin", async (c, next) => {
   await next();
@@ -527,6 +536,7 @@ app.post("/get-quote", async (c) => {
       quotePage({
         values,
         error: "We could not price that route automatically. Dispatch will follow up with a number.",
+        conversion: leadId ? conversionFor(leadId, traffic) : undefined,
       }),
     );
   }
@@ -626,6 +636,7 @@ app.post("/get-quote", async (c) => {
       values,
       leadId: leadId ?? undefined,
       orderToken: quoteOrder.token,
+      conversion: leadId ? conversionFor(leadId, traffic, quoteOrder.number) : undefined,
       result: {
         origin: `${origin.city}, ${stateName(origin.state)}`,
         destination: `${destination.city}, ${stateName(destination.state)}`,
@@ -634,6 +645,8 @@ app.post("/get-quote", async (c) => {
         total: breakdown.total + extraTotal,
         deposit: breakdown.deposit + extraDeposit,
         breakdown: breakdown.base.toLocaleString(),
+        originState: origin.state,
+        destState: destination.state,
         vehicles: extras.length + 1,
         units: unitRows,
         estimated: false,
@@ -738,8 +751,11 @@ async function priceFor(
   const distance = roadMiles(origin, destination);
   const transport: TransportType = values.transport_type === "enclosed" ? "enclosed" : "open";
   const condition = parseCondition(values.condition ?? "running");
+  // Same route context as the quote, or the seasonal factor silently disappears
+  // and the customer sees a different number at booking.
+  const route = { originState: origin.state, destState: destination.state };
   const price = [condition, ...extras.map((unit) => parseCondition(unit.condition))].reduce(
-    (sum, unitCondition) => sum + priceQuote(distance, transport, unitCondition, false).total,
+    (sum, unitCondition) => sum + priceQuote(distance, transport, unitCondition, false, undefined, route).total,
     0,
   );
   return { distance, price };
@@ -871,6 +887,8 @@ app.post("/quote/refresh", async (c) => {
         total: breakdown.total + extraTotal,
         deposit: breakdown.deposit + extraDeposit,
         breakdown: breakdown.base.toLocaleString(),
+        originState: origin.state,
+        destState: destination.state,
         vehicles: extras.length + 1,
         units: unitRows,
         estimated: false,
@@ -1070,8 +1088,12 @@ app.post("/book/submit", async (c) => {
     "set-cookie",
     `${RECENT_COOKIE}=${recentCookieValue(c, order)}; Path=/; Max-Age=${60 * 60 * 24 * 90}; SameSite=Lax`,
   );
+  // One-shot marker: the tracking page reports booking_submitted to GA4 once.
+  recent.headers.append("set-cookie", `${BOOKED_COOKIE}=${order.id}; Path=/track; Max-Age=600; SameSite=Lax; Secure; HttpOnly`);
   return recent;
 });
+
+const BOOKED_COOKIE = "chs_booked";
 
 /** Up to five remembered orders, newest first, so a repeat customer keeps them all. */
 const RECENT_COOKIE = "chs_recent";
@@ -1147,38 +1169,6 @@ app.post("/admin/orders/:id/delete", async (c) => {
   return c.redirect("/admin/orders?status=cancelled", 303);
 });
 
-/** After testing, one click clears every cancelled order and its files. */
-app.post("/admin/orders/delete-cancelled", async (c) => {
-  const user = await sessionUser(c);
-  if (!user) return c.redirect("/admin/login", 303);
-
-  const { results: doomed } = await c.env.DB.prepare("SELECT id, number FROM orders WHERE status = 'cancelled'").all<{ id: number; number: string }>();
-  if (!doomed.length) return c.redirect("/admin/orders?status=cancelled", 303);
-
-  const ids = doomed.map((row) => row.id);
-  const placeholders = ids.map(() => "?").join(", ");
-  const [{ results: photos }, { results: contracts }] = await Promise.all([
-    c.env.DB.prepare(`SELECT photo_key FROM order_photos WHERE order_id IN (${placeholders})`).bind(...ids).all<{ photo_key: string }>(),
-    c.env.DB.prepare(`SELECT storage_key FROM order_contracts WHERE order_id IN (${placeholders})`).bind(...ids).all<{ storage_key: string }>(),
-  ]);
-  for (const row of [...photos, ...contracts]) {
-    const key = "photo_key" in row ? row.photo_key : row.storage_key;
-    if (key) await deleteObject(c.env, key).catch(() => undefined);
-  }
-
-  await c.env.DB.batch([
-    c.env.DB.prepare(`DELETE FROM order_photos WHERE order_id IN (${placeholders})`).bind(...ids),
-    c.env.DB.prepare(`DELETE FROM order_contracts WHERE order_id IN (${placeholders})`).bind(...ids),
-    c.env.DB.prepare(`DELETE FROM order_units WHERE order_id IN (${placeholders})`).bind(...ids),
-    c.env.DB.prepare(`DELETE FROM order_events WHERE order_id IN (${placeholders})`).bind(...ids),
-    c.env.DB.prepare(`DELETE FROM invoices WHERE order_id IN (${placeholders})`).bind(...ids),
-    c.env.DB.prepare("DELETE FROM orders WHERE status = 'cancelled'"),
-  ]);
-
-  notify(c, `🗑 ${doomed.length} cancelled orders deleted\nby ${user.email}`);
-  return c.redirect("/admin/orders?status=cancelled", 303);
-});
-
 /** Everything this device booked, so a repeat customer can pick the right one. */
 app.get("/my-orders", async (c) => {
   const entries = recentEntries(parseCookieHeader(c.req.header("cookie"))[RECENT_COOKIE]);
@@ -1198,6 +1188,9 @@ app.get("/my-orders", async (c) => {
   return c.html(myOrdersPage(ordered));
 });
 
+/** Self-test for Google Analytics; harmless to expose and useful for support. */
+app.get("/ga-check", (c) => c.html(gaCheckPage(GA_MEASUREMENT_ID)));
+
 app.get("/track/:token", async (c) => {
   const token = c.req.param("token");
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE token = ?").bind(token).first<OrderRow>();
@@ -1214,7 +1207,12 @@ app.get("/track/:token", async (c) => {
     c.env.DB.prepare("SELECT * FROM invoices WHERE order_id = ? AND status != 'void' ORDER BY id").bind(order.id).all<InvoiceRow>(),
   ]);
 
-  return c.html(trackPage(order, events, invoices, c.req.query("new") === "1"));
+  // The booking conversion is reported once: the marker cookie set by /book/submit
+  // is read here and cleared, so a reload or a later ?new=1 link does not repeat it.
+  const justBookedHere = parseCookieHeader(c.req.header("cookie"))[BOOKED_COOKIE] === String(order.id);
+  const page = c.html(trackPage(order, events, invoices, c.req.query("new") === "1", justBookedHere));
+  if (justBookedHere) page.headers.append("set-cookie", `${BOOKED_COOKIE}=; Path=/track; Max-Age=0; SameSite=Lax; Secure; HttpOnly`);
+  return page;
 });
 
 app.get("/services/:slug", (c) => {
@@ -1541,26 +1539,19 @@ function adminRedirect(body: Record<string, unknown>, fallback: string): string 
 }
 
 /** Combine a date plus 12-hour time fields into a UTC timestamp. */
-/** Reads the traffic source the browser attached to the form, plus the referrer. */
-function readTraffic(
-  form: FormData,
-  referer: string,
-  selfHost = "",
-): { source: string; medium: string; campaign: string; clickId: string } {
-  const pick = (name: string) => String(form.get(name) ?? "").trim().slice(0, 120);
-  let referrerHost = "";
-  try {
-    referrerHost = referer ? new URL(referer).hostname.replace(/^www\./, "") : "";
-  } catch {
-    referrerHost = "";
-  }
-  // A page on this site referring to itself is not a channel.
-  if (referrerHost && selfHost && referrerHost === selfHost.replace(/^www\./, "")) referrerHost = "";
-  const clickId = pick("click_id") || pick("gclid") || pick("fbclid");
-  const source = pick("utm_source") || referrerHost || "direct";
-  const medium = pick("utm_medium") || (clickId ? "cpc" : referrerHost ? "referral" : "none");
-  return { source, medium, campaign: pick("utm_campaign"), clickId };
+/** The GA4 conversion payload for a lead, built from what was stored for it. */
+function conversionFor(leadId: number, traffic: Traffic, orderNumber?: string): QuoteConversion {
+  return {
+    leadId,
+    orderNumber,
+    source: traffic.source,
+    medium: traffic.medium,
+    campaign: traffic.campaign,
+    clickType: traffic.clickType,
+    hasClickId: Boolean(traffic.clickId),
+  };
 }
+
 
 function parseDateTime(body: Record<string, string | File>, prefix: string, zone?: string): number | null {
   const month = Number(body[`${prefix}_month`] ?? "");
@@ -2232,14 +2223,14 @@ app.post("/admin/orders/:id/field", async (c) => {
   const values =
     key === "delivery_eta" || key === "pickup_eta"
       ? (() => {
-          if (fieldText(body, `${key}_clear`) === "1") return { [key]: null } as Record<string, unknown>;
-          const zone = key === "delivery_eta" ? destZone : originZone;
-          const parsed = parseDateTime(body, key, zone);
-          if (parsed === null) return null;
-          return key === "delivery_eta"
-            ? ({ delivery_eta: parsed, dest_tz: destZone } as Record<string, unknown>)
-            : ({ pickup_eta: parsed } as Record<string, unknown>);
-        })()
+        if (fieldText(body, `${key}_clear`) === "1") return { [key]: null } as Record<string, unknown>;
+        const zone = key === "delivery_eta" ? destZone : originZone;
+        const parsed = parseDateTime(body, key, zone);
+        if (parsed === null) return null;
+        return key === "delivery_eta"
+          ? ({ delivery_eta: parsed, dest_tz: destZone } as Record<string, unknown>)
+          : ({ pickup_eta: parsed } as Record<string, unknown>);
+      })()
       : group.parse(body);
   if (!values) return c.redirect(back, 303);
 
@@ -2886,8 +2877,7 @@ app.post("/admin/orders/:id/invoice/:kind/send", async (c) => {
 
   const method = String(body.method ?? "").trim();
   await c.env.DB.prepare(
-    `UPDATE orders SET ${kind === "client" ? "client_invoice_amount" : "carrier_invoice_amount"} = ?, ${
-      kind === "client" ? "client_invoice_method" : "carrier_invoice_method"
+    `UPDATE orders SET ${kind === "client" ? "client_invoice_amount" : "carrier_invoice_amount"} = ?, ${kind === "client" ? "client_invoice_method" : "carrier_invoice_method"
     } = ?, updated_at = ? WHERE id = ?`,
   )
     .bind(amount, method || null, Date.now(), id)
